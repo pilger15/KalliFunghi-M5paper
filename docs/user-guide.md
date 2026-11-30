@@ -49,7 +49,7 @@ On USB power the device switches to full speed by itself and shows a plug symbol
 
 ## Syncing the clock
 
-Sync about once a month; the clock drifts roughly 1 min per month. Summer and winter time switch automatically. The clock is set over Bluetooth with the KalliFunghi Sync page; no internet and no password are needed, and the same page downloads and plots the data.
+Sync about once a month. On its own the clock runs slow by roughly 2 min per month, but the device learns this from your syncs and corrects it: after two syncs at least 2 days apart, the page shows the learned "Clock rate" and the clock then stays within a few seconds per month. Summer and winter time switch automatically. The clock is set over Bluetooth with the KalliFunghi Sync page; no internet and no password are needed, and the same page downloads and plots the data.
 
 **When the device can be found:** after a tap on **Sync** for 2 minutes (Bluetooth costs a lot of battery, so it is off otherwise). On USB power it can always be found.
 

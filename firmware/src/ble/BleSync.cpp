@@ -100,7 +100,7 @@ class StatusCallbacks : public NimBLECharacteristicCallbacks {
         portEXIT_CRITICAL(&g_mux);
         s.run_dir = run_dir;
         s.utc_ms = utc * 1000 + (int64_t)(millis() - ms);
-        static char buf[640];   // host task only, one read at a time
+        static char buf[kStatusJsonMax];   // host task only, one read at a time
         size_t n = formatStatus(s, buf, sizeof(buf));
         c->setValue((const uint8_t*)buf, n);
     }

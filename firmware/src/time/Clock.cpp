@@ -1,9 +1,10 @@
-/* Created by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
 #include "Clock.h"
 
 #include <M5Unified.h>
 #include <stdlib.h>
 #include <sys/time.h>
+#include "RtcDrift.h"
 #include "TimeUtil.h"
 #include "config.h"
 
@@ -18,13 +19,15 @@ void Clock::begin()
     readRtc();
 }
 
-/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
 int64_t Clock::readRtc()
 {
     m5::rtc_datetime_t dt;
     if (!M5.Rtc.getDateTime(&dt)) { return utc_; }
     Civil c{dt.date.year, dt.date.month, dt.date.date, dt.time.hours, dt.time.minutes, dt.time.seconds};
-    utc_ = utcFromCivil(c);
+    int64_t raw = utcFromCivil(c);
+    offset_ = volt_low_ ? 0 : driftOffsetS(raw, anchor_, ppb_);
+    utc_ = raw + offset_;
     struct timeval tv{(time_t)utc_, 0};
     settimeofday(&tv, nullptr);
     return utc_;
@@ -49,6 +52,13 @@ void Clock::setUtc(int64_t utc)
     utc_ = utc;
     struct timeval tv{(time_t)utc, 0};
     settimeofday(&tv, nullptr);
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+void Clock::setDrift(int64_t anchor, int32_t ppb)
+{
+    anchor_ = anchor;
+    ppb_ = ppb;
 }
 
 /* Created by Claude Opus 5.5 | Review priority: Low | Reviewed by: None */

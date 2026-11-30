@@ -301,13 +301,15 @@ size_t formatStatus(const StatusInfo& s, char* buf, size_t len)
                      "{\"proto\":%d,\"fw\":\"%s\",\"utc_ms\":%lld,\"clock_valid\":%d,\"last_sync\":%lld,\"bat_pct\":%d,"
                      "\"bat_mv\":%d,\"usb\":%d,\"mode\":\"%s\",\"eff_mode\":\"%s\",\"sd\":\"%s\",\"free_kb\":%lu,"
                      "\"run_no\":%d,\"run_dir\":\"%s\",\"run_start\":%lld,\"last_cal\":%lld,\"window_s\":%d,"
-                     "\"live_fast\":%d,\"toff_eco\":%.2f,\"toff_fast\":%.2f,\"toff_mode\":\"%s\",\"settle_s\":%d,"
-                     "\"cal_n\":%d,\"cal_mean\":%.2f,\"cal_spread\":%.2f,\"cal_span_s\":%d,\"clearing\":%d}",
+                     "\"live_fast\":%d,\"rtc_ppm\":%.2f,\"rtc_days\":%.1f,\"toff_eco\":%.2f,\"toff_fast\":%.2f,"
+                     "\"toff_mode\":\"%s\",\"settle_s\":%d,\"cal_n\":%d,\"cal_mean\":%.2f,\"cal_spread\":%.2f,"
+                     "\"cal_span_s\":%d,\"clearing\":%d}",
                      kProtoVersion, s.fw, (long long)s.utc_ms, (int)s.clock_valid, (long long)s.last_sync, s.bat_pct,
                      s.bat_mv, (int)s.usb, modeName(s.mode), modeName(s.eff_mode), s.sd, (unsigned long)s.free_kb,
                      s.run_no, s.run_dir, (long long)s.run_start, (long long)s.last_cal, s.window_s, (int)s.live_fast,
-                     (double)s.toff_eco, (double)s.toff_fast, modeName(s.toff_mode), s.settle_s, s.cal_n,
-                     (double)s.cal_mean, (double)s.cal_spread, s.cal_span_s, (int)s.clearing);
+                     s.rtc_ppb / 1000.0, s.rtc_weight_s / 86400.0, (double)s.toff_eco, (double)s.toff_fast,
+                     modeName(s.toff_mode), s.settle_s, s.cal_n, (double)s.cal_mean, (double)s.cal_spread,
+                     s.cal_span_s, (int)s.clearing);
     if (n < 0) { return 0; }
     return ((size_t)n < len) ? (size_t)n : len - 1;
 }

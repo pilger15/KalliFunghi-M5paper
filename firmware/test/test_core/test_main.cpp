@@ -12,6 +12,7 @@
 #include "CsvFormat.h"
 #include "Layout.h"
 #include "PowerStateMachine.h"
+#include "RtcDrift.h"
 #include "RunLog.h"
 #include "SampleRing.h"
 #include "TapClassifier.h"
@@ -541,6 +542,129 @@ void test_battery_low_needs_consecutive_readings()
     TEST_ASSERT_EQUAL(50, b.percent());
 }
 
+// ---- RtcDrift ----
+
+static int64_t isoUtc(int y, int mo, int d, int h, int mi, int s)
+{
+    Civil c{y, mo, d, h, mi, s};
+    return utcFromCivil(c);
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+void test_drift_offset()
+{
+    const int64_t a = 1794000000LL;
+    TEST_ASSERT_EQUAL_INT64(0, driftOffsetS(a + 86400 * 30, a, 0));
+    TEST_ASSERT_EQUAL_INT64(0, driftOffsetS(a - 1000, a, 42000));    // before the anchor
+    TEST_ASSERT_EQUAL_INT64(0, driftOffsetS(a, a, 42000));
+    // 42 ppm: 0.5 s after 11905 s, rounded to nearest.
+    TEST_ASSERT_EQUAL_INT64(0, driftOffsetS(a + 11904, a, 42000));
+    TEST_ASSERT_EQUAL_INT64(1, driftOffsetS(a + 11905, a, 42000));
+    // The measured case: 41.8 ppm over 17.17 days is the +62 s of 2026-11-30.
+    TEST_ASSERT_EQUAL_INT64(62, driftOffsetS(a + 1483538, a, 41800));
+    TEST_ASSERT_EQUAL_INT64(-62, driftOffsetS(a + 1483538, a, -41800));
+    // Corrected time never goes backwards, at either bound, over 60 days.
+    const int32_t rates[] = {kDriftMaxPpb, -kDriftMaxPpb};
+    for (int32_t ppb : rates) {
+        int64_t last = a;
+        for (int64_t raw = a; raw < a + 60LL * 86400; raw += 7) {
+            int64_t t = raw + driftOffsetS(raw, a, ppb);
+            TEST_ASSERT_TRUE(t >= last);
+            last = t;
+        }
+    }
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+// The real /log/sync.csv up to 2026-11-30, as if this firmware had run since 11-03.
+void test_drift_real_history()
+{
+    const int64_t s3 = isoUtc(2026, 11, 3, 15, 31, 3);
+    const int64_t s11 = isoUtc(2026, 11, 11, 15, 12, 29);
+    const int64_t s13 = isoUtc(2026, 11, 13, 11, 17, 16);
+    const int64_t s30 = isoUtc(2026, 11, 30, 15, 32, 54);
+    RtcDrift d;
+    // First sync on the new firmware: the window runs from the sync before.
+    DriftUpdate u = d.onSync(s3, s11, 29, true);
+    TEST_ASSERT_EQUAL((int)DriftOutcome::Learned, (int)u.outcome);
+    TEST_ASSERT_EQUAL_INT64(s11 - s3, u.span_s);
+    TEST_ASSERT_INT_WITHIN(1, 42023, u.measured_ppb);
+    TEST_ASSERT_EQUAL_INT32(u.measured_ppb, d.ppb);
+    TEST_ASSERT_TRUE(d.learned());
+    // 2026-11-13: the RTC had been reset (+56 years). Rejected, window restarts there.
+    u = d.onSync(s11, s13, 1794568636LL, true);
+    TEST_ASSERT_EQUAL((int)DriftOutcome::Rejected, (int)u.outcome);
+    int32_t ppb_before = d.ppb;
+    TEST_ASSERT_EQUAL_INT64(s13, d.win_start);
+    // 2026-11-30: compensated, the page sees a residual near 0; raw error = residual + offset.
+    int64_t applied = driftOffsetS(s30 - 62, s13, d.ppb);
+    int64_t residual = 62 - applied;
+    TEST_ASSERT_INT_WITHIN(1, 0, residual);
+    u = d.onSync(s13, s30, residual + applied, true);
+    TEST_ASSERT_EQUAL((int)DriftOutcome::Learned, (int)u.outcome);
+    TEST_ASSERT_INT_WITHIN(1, 41775, u.measured_ppb);
+    // Weighted by span: 8.0 d at 42.02 and 17.2 d at 41.78 ppm.
+    TEST_ASSERT_TRUE(d.ppb < ppb_before && d.ppb > u.measured_ppb);
+    TEST_ASSERT_INT_WITHIN(1, 41853, d.ppb);
+    TEST_ASSERT_EQUAL_INT32((int32_t)(s30 - s13 + s11 - s3), d.weight_s);
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+void test_drift_window_rules()
+{
+    const int64_t t0 = 1794000000LL;
+    const int64_t day = 86400;
+    RtcDrift d;
+    // Never synced before: only opens the window.
+    DriftUpdate u = d.onSync(0, t0, 1000, false);
+    TEST_ASSERT_EQUAL((int)DriftOutcome::Started, (int)u.outcome);
+    TEST_ASSERT_EQUAL_INT64(t0, d.win_start);
+    // Short syncs add up in one window: 1 d +4 s, then 3 d +9 s -> 13 s over 3 d.
+    u = d.onSync(t0, t0 + day, 4, true);
+    TEST_ASSERT_EQUAL((int)DriftOutcome::Waiting, (int)u.outcome);
+    TEST_ASSERT_EQUAL_INT64(t0, d.win_start);
+    u = d.onSync(t0 + day, t0 + 3 * day, 9, true);
+    TEST_ASSERT_EQUAL((int)DriftOutcome::Learned, (int)u.outcome);
+    TEST_ASSERT_EQUAL_INT64(13, u.err_s);
+    TEST_ASSERT_INT_WITHIN(2, 50154, d.ppb);
+    // Clock invalid before a sync (VL): no learning, window restarts.
+    int32_t ppb = d.ppb;
+    u = d.onSync(t0 + 3 * day, t0 + 10 * day, 500, false);
+    TEST_ASSERT_EQUAL((int)DriftOutcome::Started, (int)u.outcome);
+    TEST_ASSERT_EQUAL_INT32(ppb, d.ppb);
+    TEST_ASSERT_EQUAL_INT64(t0 + 10 * day, d.win_start);
+    // 3 days at 150 ppm: beyond the bound, rejected.
+    u = d.onSync(t0 + 10 * day, t0 + 13 * day, 39, true);
+    TEST_ASSERT_EQUAL((int)DriftOutcome::Rejected, (int)u.outcome);
+    TEST_ASSERT_EQUAL_INT32(ppb, d.ppb);
+    // Time going back restarts the window.
+    u = d.onSync(t0 + 13 * day, t0 + 12 * day, 0, true);
+    TEST_ASSERT_EQUAL((int)DriftOutcome::Started, (int)u.outcome);
+    // A fast RTC: negative rate.
+    RtcDrift n;
+    u = n.onSync(t0, t0 + 10 * day, -26, true);
+    TEST_ASSERT_EQUAL((int)DriftOutcome::Learned, (int)u.outcome);
+    TEST_ASSERT_INT_WITHIN(2, -30093, n.ppb);
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+void test_drift_weight_cap()
+{
+    const int64_t t0 = 1794000000LL;
+    const int64_t day = 86400;
+    RtcDrift d;
+    // 90 days at 40 ppm: the weight stays at 30 days.
+    DriftUpdate u = d.onSync(t0, t0 + 90 * day, 311, true);
+    TEST_ASSERT_EQUAL((int)DriftOutcome::Learned, (int)u.outcome);
+    TEST_ASSERT_EQUAL_INT32((int32_t)kDriftMaxWeightS, d.weight_s);
+    TEST_ASSERT_INT_WITHIN(5, 39995, d.ppb);
+    // 30 days at 20 ppm now count as much as all the history: halfway.
+    u = d.onSync(t0 + 90 * day, t0 + 120 * day, 52, true);
+    TEST_ASSERT_EQUAL((int)DriftOutcome::Learned, (int)u.outcome);
+    TEST_ASSERT_INT_WITHIN(20, 30030, d.ppb);
+    TEST_ASSERT_EQUAL_INT32((int32_t)kDriftMaxWeightS, d.weight_s);
+}
+
 // ---- Layout: Wi-Fi sync off ----
 
 /* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
@@ -707,7 +831,7 @@ void test_ble_list_packer()
     TEST_ASSERT_EQUAL_HEX32(crc32Update(0, (const uint8_t*)all, strlen(all)), getU32(end + 3));
 }
 
-/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
 void test_ble_live_time_status()
 {
     using namespace bleproto;
@@ -746,17 +870,20 @@ void test_ble_live_time_status()
     si.toff_mode = SamplingMode::Fast;
     si.cal_n = 36;
     si.cal_mean = 22.13f;
-    char buf[640];
+    si.rtc_ppb = 41853;
+    si.rtc_weight_s = 2174224;
+    char buf[kStatusJsonMax];
     size_t n = formatStatus(si, buf, sizeof(buf));
-    TEST_ASSERT_TRUE(n > 100 && n < 500);
+    TEST_ASSERT_TRUE(n > 100 && n < 560);
     TEST_ASSERT_NOT_NULL(strstr(buf, "{\"proto\":2,"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"utc_ms\":1792847107000,"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"run_dir\":\"m004_2026-11-03\""));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"rtc_ppm\":41.85,\"rtc_days\":25.2,"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"toff_eco\":4.50,\"toff_fast\":3.80,\"toff_mode\":\"fast\""));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"cal_n\":36,\"cal_mean\":22.13"));
     TEST_ASSERT_EQUAL('}', buf[n - 1]);
 
-    // Longest realistic values still fit the documented ~520 bytes.
+    // Every number at its widest at once: must still fit kStatusJsonMax with margin.
     si.utc_ms = -1;
     si.last_sync = si.run_start = si.last_cal = INT64_MIN;
     si.free_kb = 4000000000u;
@@ -764,9 +891,11 @@ void test_ble_live_time_status()
     si.sd = "missing";
     si.bat_mv = si.bat_pct = si.window_s = si.settle_s = si.cal_n = si.cal_span_s = -2000000000;
     si.toff_eco = si.toff_fast = si.cal_mean = si.cal_spread = -1000.0f;
-    // Every number at its widest at once: must still fit the device's 640-byte buffer.
+    si.rtc_ppb = -kDriftMaxPpb;
+    si.rtc_weight_s = (int32_t)kDriftMaxWeightS;
     n = formatStatus(si, buf, sizeof(buf));
-    TEST_ASSERT_LESS_THAN_UINT32(600u, (uint32_t)n);
+    TEST_ASSERT_LESS_THAN_UINT32((uint32_t)(kStatusJsonMax - 32), (uint32_t)n);
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"rtc_ppm\":-100.00,\"rtc_days\":30.0,"));
     TEST_ASSERT_EQUAL('}', buf[n - 1]);
 }
 
@@ -1002,6 +1131,10 @@ int runAll()
     RUN_TEST(test_tempcal_window);
     RUN_TEST(test_tempcal_evaluate);
     RUN_TEST(test_settle_time);
+    RUN_TEST(test_drift_offset);
+    RUN_TEST(test_drift_real_history);
+    RUN_TEST(test_drift_window_rules);
+    RUN_TEST(test_drift_weight_cap);
     return UNITY_END();
 }
 

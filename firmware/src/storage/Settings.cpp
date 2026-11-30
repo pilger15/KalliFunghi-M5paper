@@ -2,6 +2,7 @@
 #include "Settings.h"
 
 #include <Preferences.h>
+#include "config.h"
 
 namespace kf {
 
@@ -39,6 +40,11 @@ void Settings::load()
     asc_off_persisted = p.getBool("ascOff", false);
     low_batt_off = p.getBool("lowBatt", false);
     sync_running = p.getBool("syncRun", false);
+    drift.ppb = p.getInt("rtcPpb", 0);
+    drift.weight_s = p.getInt("rtcWeight", 0);
+    drift.win_start = p.getLong64("rtcWinStart", 0);
+    drift.win_err_s = p.getLong64("rtcWinErr", 0);
+    if (drift.ppb > kDriftMaxPpb || drift.ppb < -kDriftMaxPpb) { drift = RtcDrift(); }
     p.end();
 }
 
@@ -64,6 +70,10 @@ void Settings::save() const
     p.putBool("ascOff", asc_off_persisted);
     p.putBool("lowBatt", low_batt_off);
     p.putBool("syncRun", sync_running);
+    p.putInt("rtcPpb", drift.ppb);
+    p.putInt("rtcWeight", drift.weight_s);
+    p.putLong64("rtcWinStart", drift.win_start);
+    p.putLong64("rtcWinErr", drift.win_err_s);
     p.end();
 }
 

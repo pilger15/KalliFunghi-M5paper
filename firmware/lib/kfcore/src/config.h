@@ -122,6 +122,13 @@ constexpr uint32_t kSyncAutoTimeoutMs = 10000;
 constexpr uint32_t kAutoSyncCheckMs = 24UL * 3600 * 1000;
 constexpr int64_t kAutoSyncAgeS = 7LL * 86400;
 constexpr int64_t kSyncWarnAgeS = 30LL * 86400;
+// RTC rate correction (RtcDrift.h). A measurement needs syncs at least kDriftMinSpanS
+// apart (the RTC counts whole seconds: +-1 s over 2 days is +-6 ppm); a rate beyond
+// kDriftMaxPpb is an RTC reset, not drift. Old data counts at most kDriftMaxWeightS.
+constexpr int64_t kDriftMinSpanS = 2LL * 86400;
+constexpr int32_t kDriftMaxPpb = 100000;   // 100 ppm
+constexpr int64_t kDriftMaxWeightS = 30LL * 86400;
+constexpr int64_t kDriftSlackS = 2;        // resolution allowance in the reset check
 
 // ---- Bluetooth sync (BleProto.h, src/ble/BleSync) ----
 /* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */

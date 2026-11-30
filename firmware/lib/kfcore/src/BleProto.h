@@ -84,6 +84,7 @@ constexpr size_t kMaxPacket = 514;        // notification payload at MTU 517
 constexpr size_t kLiveSize = 16;
 constexpr size_t kReadEndSize = 10;
 constexpr size_t kListEndSize = 7;
+constexpr size_t kStatusJsonMax = 704;  // formatStatus buffer: ~530 in practice, < 660 at the widest
 
 // CRC-32 (IEEE 802.3, as zlib). Start with crc = 0 and feed the bytes in any split.
 uint32_t crc32Update(uint32_t crc, const uint8_t* p, size_t n);
@@ -201,6 +202,8 @@ struct StatusInfo {
     int64_t last_cal = 0;     // 0 = never
     int window_s = 0;         // seconds until the BLE window ends (0 = held by the connection)
     bool live_fast = false;
+    int32_t rtc_ppb = 0;      // learned RTC rate, + = RTC slow (0 = none)
+    int32_t rtc_weight_s = 0; // data behind it, capped at kDriftMaxWeightS (0 = not learned)
     // Protocol 2: temperature offsets and the calibration window.
     float toff_eco = 0.0f;
     float toff_fast = 0.0f;
@@ -212,8 +215,7 @@ struct StatusInfo {
     int cal_span_s = 0;
     bool clearing = false;    // a Clear SD is running
 };
-// JSON; under 500 bytes in practice, under 600 with every number at its widest (the
-// device reads it into 640 bytes).
+// JSON; needs a buffer of kStatusJsonMax.
 size_t formatStatus(const StatusInfo& s, char* buf, size_t len);
 
 } // namespace bleproto

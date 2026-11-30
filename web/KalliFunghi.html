@@ -754,6 +754,17 @@ function esc(s) {
 
 // ---- Status ----
 
+/* Created by Claude Opus 5.5 | Review priority: Low | Reviewed by: None */
+// Learned RTC rate (firmware RtcDrift): + = the RTC alone runs slow; the device corrects it.
+function fmtRtcRate(s) {
+  if (!s.rtc_days) return 'not learned yet (needs two syncs at least 2 days apart)';
+  const ppm = s.rtc_ppm;
+  const perDay = Math.abs(ppm) * 0.0864;
+  const dir = ppm >= 0 ? 'slow' : 'fast';
+  return `${ppm >= 0 ? '+' : ''}${ppm.toFixed(1)} ppm, corrected (crystal runs ${perDay.toFixed(1)} s/day ${dir}; ` +
+    `${s.rtc_days.toFixed(0)} d of syncs)`;
+}
+
 /* Edited by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
 function renderStatus() {
   const el = $('status');
@@ -768,6 +779,7 @@ function renderStatus() {
     ['Device vs. this device', `<span class="${offCls}">${esc(offTxt)}</span>`],
     ['Battery', s.usb ? 'USB' : `${s.bat_pct} % (${(s.bat_mv / 1000).toFixed(2)} V)`],
     ['Last sync', fmtAgo(s.last_sync, nowS)],
+    ...(s.rtc_days === undefined ? [] : [['Clock rate', fmtRtcRate(s)]]),
     ['Last CO2 calibration', s.last_cal ? fmtDate(s.last_cal) : 'never'],
     ['Measurement run', s.run_no ? `Run ${s.run_no} since ${fmtDate(s.run_start)}` : 'none yet'],
     ['SD card', `<span class="${s.sd === 'ok' ? 'ok' : 'bad'}">${esc(s.sd)}</span>` +
