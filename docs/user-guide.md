@@ -45,7 +45,7 @@ Use **Eco** for normal operation. Choose **Ultra-Eco** when the device should ru
 
 Battery times are first estimates and will be updated after measurements.
 
-On USB power the device switches to full speed by itself and shows a plug symbol in the sidebar. The small dot next to it switches between filled and empty with every new reading, so you can see that the device is measuring (on battery there is no dot: it would cost too much power). It can take up to 10 min until it notices the cable. Unplugged, it returns to your chosen mode; when the battery is full this can take longer.
+On USB power the device switches to full speed by itself and shows a plug symbol in the sidebar. A small dot right of the sampling mode in the sidebar blinks (black, white) with every reading cycle, so you can see that the device is running, also while the values show "settling". It shows on USB power and while the battery reads 100 %; on battery below that there is no dot, because it would cost too much power. It can take up to 10 min until it notices the cable. Unplugged, it returns to your chosen mode; when the battery is full this can take longer.
 
 ## Syncing the clock
 
@@ -119,7 +119,7 @@ An empty field means that sensor was not connected at that moment.
 
 **Download over Bluetooth:** connect the KalliFunghi Sync page (see "Syncing the clock"). The file list shows each measurement with its day files, plus `error.log` and `sync.csv`. **Download** saves one file, **Download all new** fetches every file that is new or has grown since the last download in this browser; only the new part is transferred, and an interrupted download continues where it stopped. Files land in the browser's normal Downloads folder, named after the measurement and the file, for example `m004_2026-11-03_2026-11-05.csv`. On a PC you can choose a folder once (**Save to folder…**); the files then go into one subfolder per measurement. A day of Eco data is about 150 KB.
 
-**Clear SD card** (on the page, under Files): deletes all measurements on the SD card, including the running one, plus old day files from older firmware. `error.log`, `sync.csv` and the settings file stay. Before anything is deleted the page warns you if files on the card are not yet downloaded into this browser and offers **Download all new first**; then type `delete` and press **Delete on the card**. The device saves its latest readings first, keeps measuring while it deletes, then starts a new measurement (the next run number) and notes the deletion in `error.log`. Copies already downloaded into the browser stay.
+**Clear SD card** (on the page, under Files): deletes all measurements on the SD card, including the running one, plus old day files from older firmware. `error.log`, `sync.csv` and the settings file stay. Before anything is deleted the page warns you if files on the card are not yet downloaded into this browser and offers **Download all new first**; then type `delete` and press **Delete on the card**. The device saves its latest readings first, keeps measuring while it deletes, then starts again with measurement 1 and notes the deletion in `error.log`. Copies already downloaded into the browser stay, listed as "before the SD clear of …".
 
 **Help on the page:** the **Help** button at the top explains connecting, the sampling modes, downloads, the temperature offset and its pause, CO2 calibration, Clear SD card and the battery in short.
 

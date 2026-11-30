@@ -493,6 +493,9 @@ void App::sample(uint32_t now)
 void App::recordSample(bool scd_ok, const Scd41Sensor::Reading& r, bool lux_ok, float lux)
 {
     uint32_t now = millis();
+    // One blink per sample cycle, kept or not: the loop is alive and polling. The tiles
+    // say why there is no value ("settling N min", "no sensor").
+    heartbeat();
     // Settle time after a restart: no data on purpose, not a missing sensor.
     bool settling = !scd_ok && scd_.settleLeftMs(now) > 0;
     syncTempWindow();
@@ -556,7 +559,6 @@ void App::recordSample(bool scd_ok, const Scd41Sensor::Reading& r, bool lux_ok, 
     ble_.notifyLive(s);
     latest_ = s;
     have_latest_ = true;
-    heartbeat();
     ++samples_;
     if (bins_cached_) {
         for (int f = 0; f < kFieldCount; ++f) {
@@ -871,15 +873,24 @@ bleproto::StatusInfo App::bleStatus() const
 }
 
 /* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
-// USB only: the dot next to the plug mark toggles with every recorded sample, as one
-// tiny DU patch (no full refresh, panel stays in standby). On battery the panel sleeps
-// between idle refreshes and any update after sleep is a full GC16, so no dot there.
+// The dot right of the mode line shows the device has not crashed. With heartbeatFast()
+// it toggles every sample cycle as one tiny DU patch (no full refresh; refresh() keeps
+// the panel in standby). Otherwise the panel sleeps between idle refreshes and any
+// update after sleep is a full GC16, so refresh() toggles it with each frame instead.
 // Runs in the loop like every other SD/SPI user, never during a frame push.
 void App::heartbeat()
 {
+    if (!heartbeatFast()) { return; }
     heartbeat_ = !heartbeat_;
-    if (!psm_.usb() || dirty_ || ui_.heartbeatRect().w == 0) { return; }   // a pending frame draws it
-    if (!display_.beginPatch()) { return; }
+    if (dirty_ || ui_.heartbeatRect().w == 0) {   // a pending frame draws it
+        KF_TRACE("heartbeat %d skipped: dirty %d rect %d", (int)heartbeat_, (int)dirty_, ui_.heartbeatRect().w);
+        return;
+    }
+    if (!display_.beginPatch()) {
+        KF_TRACE("heartbeat %d skipped: panel asleep or full refresh due", (int)heartbeat_);
+        return;
+    }
+    KF_TRACE("heartbeat %d patch", (int)heartbeat_);
     ui_.drawHeartbeat(heartbeat_);
     display_.endPatch();
     display_.rest(false);
@@ -1006,8 +1017,13 @@ void App::clearTick(uint32_t now)
     uint32_t kb = (uint32_t)(st.bytes / 1024);
     sd_.event("sd cleared over bluetooth: %u files, %u folders, %lu KB freed%s", (unsigned)st.files,
               (unsigned)st.dirs, (unsigned long)kb, st.failed ? ", STOPPED ON AN ERROR" : "");
-    // The current run's folder is gone: a new run, numbered past every run so far.
+    // The current run's folder is gone. After a complete clear the card holds no run,
+    // so numbering starts again at 1 (nextRunNumber then has nothing to stay above).
+    // After a partial clear old folders remain: keep counting past them.
+    int old_run = settings_.run_no;
+    if (!st.failed) { settings_.run_no = 0; }
     bool run_ok = startRun(now, false);
+    if (!run_ok) { settings_.run_no = old_run; }
     if (!run_ok) { sd_.event("no new measurement after sd clear: card not ready"); }
     sd_.flushEvents();
     uint8_t out[kClearEndSize];
@@ -1210,6 +1226,7 @@ void App::buildModel(UiModel& m, uint32_t now)
     m.sensor_ok[0] = m.sensor_ok[1] = m.sensor_ok[2] = scd_ok;
     m.sensor_ok[3] = light_.present();
     m.scd_settle_min = scd_ok ? settleMinutes(now) : 0;
+    m.heartbeat_shown = true;
     m.heartbeat = heartbeat_;
     if (view_ != View::Settings) { prepareBins(now); }
     for (int f = 0; f < kFieldCount; ++f) {
@@ -1226,7 +1243,7 @@ void App::buildModel(UiModel& m, uint32_t now)
     m.data_version = data_version_;
 }
 
-/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
 void App::refresh(uint32_t now)
 {
     if (!dirty_ && diff(now, next_refresh_ms_) < 0) { return; }
@@ -1237,6 +1254,11 @@ void App::refresh(uint32_t now)
     uint32_t sig = Ui::signature(m);
     bool interactive = psm_.interactiveRefresh();
     if (sig != last_signature_ || dirty_full_) {
+        // Without patches the heartbeat dot toggles with each drawn frame.
+        if (!heartbeatFast()) {
+            heartbeat_ = !heartbeat_;
+            m.heartbeat = heartbeat_;
+        }
         uint32_t t0 = millis();
         display_.beginFrame(dirty_full_ || !interactive);
         ui_.draw(m);
@@ -1248,7 +1270,8 @@ void App::refresh(uint32_t now)
     dirty_full_ = false;
     // SD writes ride on the powered panel.
     flush(now, false);
-    display_.rest(!interactive && !in_sync_);
+    // With the heartbeat dot the panel stays in standby, so its patches stay possible.
+    display_.rest(!interactive && !in_sync_ && !heartbeatFast());
 }
 
 /* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */

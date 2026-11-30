@@ -64,7 +64,8 @@ struct UiModel {
     float current[kFieldCount] = {0, 0, 0, 0};
     int max_gap_cols = 1;            // connect points closer than this (columns)
     uint32_t data_version = 0;       // bumps when the bins change
-    bool heartbeat = false;          // USB heartbeat dot filled; not in signature() (patched alone)
+    bool heartbeat_shown = false;    // heartbeat dot present (USB or battery 100 %)
+    bool heartbeat = false;          // dot filled; not in signature() (patched alone)
 };
 
 class Ui {
@@ -78,8 +79,8 @@ public:
     static UiShape shape(const UiModel& m);
 
     /* Created by Claude Opus 5.5 | Review priority: Low | Reviewed by: None */
-    // USB heartbeat dot next to the plug mark, as placed by the last draw(); w = 0 when
-    // the plug mark is not shown. drawHeartbeat() redraws only the dot (for a patch).
+    // Heartbeat dot right of the mode line, as placed by the last draw(); w = 0 when it
+    // is not shown. drawHeartbeat() redraws only the dot (for a patch).
     Rect heartbeatRect() const { return heartbeat_; }
     void drawHeartbeat(bool on);
 

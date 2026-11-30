@@ -42,6 +42,13 @@ const Store = {
     idx[rec.path] = rec.bytes.length;
     try { localStorage.setItem(LS_KEY, JSON.stringify(idx)); } catch (_) { /* private mode */ }
   },
+  /* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+  async deleteFile(path) {
+    await this.tx('files', 'readwrite', (s) => s.delete(path));
+    const idx = this.index();
+    delete idx[path];
+    try { localStorage.setItem(LS_KEY, JSON.stringify(idx)); } catch (_) { /* private mode */ }
+  },
   getSetting(key) { return this.tx('settings', 'readonly', (s) => s.get(key)); },
   putSetting(key, value) { return this.tx('settings', 'readwrite', (s) => s.put(value, key)); },
 

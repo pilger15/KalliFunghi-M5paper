@@ -82,8 +82,14 @@ private:
     void clearTick(uint32_t now);
     // Empties the calibration window after a sensor restart.
     void syncTempWindow();
-    // Toggles the USB heartbeat dot after a recorded sample.
+    // Toggles the heartbeat dot after a recorded sample.
     void heartbeat();
+    /* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+    // The dot is always shown. It is patched every sample cycle on USB and at 100 %
+    // battery (a charging cell reads full, the USB heuristic can miss it): then the panel
+    // stays in standby, on a real full battery until the cell drops below kBatteryFullMv.
+    // Otherwise the panel sleeps, and the dot toggles with each refresh instead.
+    bool heartbeatFast() const { return psm_.usb() || battery_.percent() >= 100; }
     /* Created by Claude Opus 5.5 | Review priority: Low | Reviewed by: None */
     // Minutes of SCD41 discard time left, rounded up; 0 = not settling.
     int settleMinutes(uint32_t now) const { return (int)((scd_.settleLeftMs(now) + 59999) / 60000); }

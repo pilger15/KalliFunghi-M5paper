@@ -161,6 +161,7 @@ uint32_t Ui::signature(const UiModel& m)
     int run_day = runDay(m);
     mix(h, run_day);
     mix(h, m.scd_settle_min);
+    mix(h, m.heartbeat_shown);
     for (int f = 0; f < kFieldCount; ++f) {
         mix(h, m.sensor_ok[f]);
         mix(h, m.has_current[f]);
@@ -238,6 +239,14 @@ void Ui::drawSidebar(const UiModel& m)
                      : (m.eff_mode == SamplingMode::Ultra) ? "Ultra" : "Eco";
     snprintf(buf, sizeof(buf), "%s%s", mode, m.interactive ? " *" : "");
     text(buf, cx, 124, &fonts::FreeSansBold12pt7b, textdatum_t::top_center);
+    // Heartbeat dot right of the mode line: toggles with every sample (Display patch).
+    // Shown on USB, and at 100 % battery (USB detection can miss a charging cell).
+    if (m.heartbeat_shown) {
+        heartbeat_ = Rect{s.x + s.w - 22, 125, 18, 18};
+        drawHeartbeat(m.heartbeat);
+    } else {
+        heartbeat_ = Rect{0, 0, 0, 0};
+    }
 
     int64_t age = m.last_sync_utc ? m.utc - m.last_sync_utc : -1;
     if (age < 0) { snprintf(buf, sizeof(buf), "Sync never"); }
@@ -272,12 +281,7 @@ void Ui::drawSidebar(const UiModel& m)
         d.fillRect(cx - 8, y, 4, 6, kBlack);
         d.fillRect(cx + 4, y, 4, 6, kBlack);
         d.fillRect(cx - 2, y + 20, 4, 6, kBlack);
-        // Heartbeat dot right of the plug: toggles with every sample (Display::patch).
-        heartbeat_ = Rect{cx + 20, y + 6, 14, 14};
-        drawHeartbeat(m.heartbeat);
         y += 34;
-    } else {
-        heartbeat_ = Rect{0, 0, 0, 0};
     }
     if (m.sd_problem) {
         text("! SD", cx, y, &fonts::FreeSansBold12pt7b, textdatum_t::top_center);
@@ -293,17 +297,14 @@ void Ui::drawSidebar(const UiModel& m)
 }
 
 /* Created by Claude Opus 5.5 | Review priority: Low | Reviewed by: None */
-// Filled dot or empty ring inside heartbeat_ (white background first: also used alone).
+// Filled black dot or nothing inside heartbeat_ (white first: also used alone as a patch).
 void Ui::drawHeartbeat(bool on)
 {
     if (heartbeat_.w == 0) { return; }
     auto& d = M5.Display;
     int r = heartbeat_.w / 2;
-    int x = heartbeat_.x + r;
-    int y = heartbeat_.y + r;
     d.fillRect(heartbeat_.x, heartbeat_.y, heartbeat_.w, heartbeat_.h, kWhite);
-    if (on) { d.fillCircle(x, y, r - 1, kBlack); }
-    else { d.drawCircle(x, y, r - 1, kBlack); }
+    if (on) { d.fillCircle(heartbeat_.x + r, heartbeat_.y + r, r - 1, kBlack); }
 }
 
 /* Edited by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */

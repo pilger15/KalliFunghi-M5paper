@@ -150,7 +150,7 @@ footer ul { margin: 4px 0; padding-left: 18px; }
       <h3>Device status and clock</h3>
       <p><b>Sync time</b> sets the device clock from this phone or PC (about once a month; it drifts about 1 min per month). <b>Fast samples</b> switches to a reading every 5 s while connected, for the live charts.</p>
       <h3>Sampling modes</h3>
-      <p>Set on the device under Settings. <b>Eco</b>: a reading every 30 s (normal on battery). <b>Fast</b>: every 5 s, always on USB power. <b>Ultra-Eco</b>: every 5 min, longest battery life.</p>
+      <p>Set on the device under Settings. <b>Eco</b>: a reading every 30 s (normal on battery). <b>Fast</b>: every 5 s, always on USB power; there a dot right of the mode in the sidebar blinks with every reading. <b>Ultra-Eco</b>: every 5 min, longest battery life.</p>
       <h3>Files and charts</h3>
       <p><b>Download all new</b> fetches every file that is new or has grown; only the new part is sent, and an interrupted download continues where it stopped. Downloads are kept in this browser, so the <b>Charts</b> also work later without the device. Each measurement (grow batch) has its own folder; start a new one on the device with Settings, <b>New measurement</b>.</p>
       <h3>Temperature offset</h3>
@@ -160,7 +160,7 @@ footer ul { margin: 4px 0; padding-left: 18px; }
       <h3>CO2 calibration</h3>
       <p>Done on the device: once a week it asks for it. Place it outdoors for 30 min, then tap <b>Calibrated</b>. Settings shows the date of the last calibration.</p>
       <h3>Clear SD card</h3>
-      <p>Deletes all measurements on the card, including the running one; <code>error.log</code>, <code>sync.csv</code> and the settings stay, and the device starts a new measurement. The page warns about files not yet downloaded here and asks you to type <b>delete</b>. Copies in this browser are kept. <b>Clear cache</b> at the bottom is different: it only deletes the copies in this browser.</p>
+      <p>Deletes all measurements on the card, including the running one; <code>error.log</code>, <code>sync.csv</code> and the settings stay, and the device starts again with measurement 1. The page warns about files not yet downloaded here and asks you to type <b>delete</b>. Copies in this browser are kept. <b>Clear cache</b> at the bottom is different: it only deletes the copies in this browser.</p>
       <h3>Battery</h3>
       <p>Charge with any USB-C charger. When it is nearly empty the device saves its data, shows "Battery low" and switches off; after charging press the side button. Below about 3.6 V Bluetooth stays off.</p>
     </div>
@@ -222,7 +222,7 @@ footer ul { margin: 4px 0; padding-left: 18px; }
     </div>
     <div id="sd-confirm" hidden style="border: 1px solid var(--critical); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px">
       <b>Delete all measurements on the SD card?</b>
-      <p style="margin: 4px 0" class="secondary">Deletes every measurement folder on the card (including the running one) and old day files. <code>error.log</code>, <code>sync.csv</code> and the settings stay. The device then starts a new measurement. Copies downloaded into this browser stay.</p>
+      <p style="margin: 4px 0" class="secondary">Deletes every measurement folder on the card (including the running one) and old day files. <code>error.log</code>, <code>sync.csv</code> and the settings stay. The device then starts again with measurement 1. Copies downloaded into this browser stay, marked "before the SD clear".</p>
       <p id="sd-unsaved" class="bad" style="margin: 4px 0" hidden></p>
       <div class="row">
         <button id="sd-unsaved-get" hidden>Download all new first</button>

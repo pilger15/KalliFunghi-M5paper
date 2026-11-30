@@ -199,6 +199,28 @@ async function openClearSd() {
 }
 
 /* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+// After a complete clear the device numbers runs from 1 again, so a new run can get the
+// folder name of a cached old one (same number and start date). The cached copies of the
+// cleared runs therefore move to "<folder>~<clear time>" and stay as they are.
+async function archiveCachedRuns() {
+  const d = new Date();
+  const p2 = (n) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}${p2(d.getMinutes())}`;
+  for (const [path, rec] of [...cache]) {
+    const dir = runOf(path);
+    if (!dir || dir.includes('~')) continue;   // device logs, or archived by an earlier clear
+    const moved = `${dir}~${stamp}/${nameOf(path)}`;
+    const copy = Object.assign({}, rec, { path: moved });
+    await Store.putFile(copy);
+    await Store.deleteFile(path);
+    cache.delete(path);
+    cache.set(moved, copy);
+  }
+  live.clear();
+  chartRun = '';
+}
+
+/* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
 async function runClearSd() {
   if ($('sd-word').value.trim().toLowerCase() !== 'delete') return;
   $('sd-confirm').hidden = true;
@@ -209,7 +231,8 @@ async function runClearSd() {
     log('Deleting the measurements on the SD card ...');
     try {
       const r = await dev.clearSd((n) => log(`Deleting ... ${n} files and folders so far`));
-      log(`SD card cleared: ${r.files} files, ${r.dirs} folders, ${fmtSize(r.freedKb * 1024)} freed. The device started a new measurement.`, 'ok');
+      await archiveCachedRuns();
+      log(`SD card cleared: ${r.files} files, ${r.dirs} folders, ${fmtSize(r.freedKb * 1024)} freed. The device started again with measurement 1.`, 'ok');
     } catch (e) {
       const r = e.result;
       log('SD clear failed: ' + e.message + (r ? ` after ${r.files} files, ${r.dirs} folders` : ''), 'bad');
@@ -309,9 +332,10 @@ setInterval(async () => {
 function runOf(path) { const i = path.indexOf('/'); return i < 0 ? '' : path.slice(0, i); }
 function nameOf(path) { return path.slice(path.indexOf('/') + 1); }
 function runLabel(dir) {
-  const m = /^m(\d+)_(.*)$/.exec(dir);
+  const m = /^m(\d+)_([^~]*)(?:~(\d{4}-\d\d-\d\d)T(\d\d)(\d\d))?$/.exec(dir);
   if (!m) return dir;
-  return `Run ${Number(m[1])}, ` + (m[2] === 'unsynced' ? 'started before the first clock sync' : 'started ' + m[2]);
+  return `Run ${Number(m[1])}, ` + (m[2] === 'unsynced' ? 'started before the first clock sync' : 'started ' + m[2]) +
+    (m[3] ? ` (before the SD clear of ${m[3]} ${m[4]}:${m[5]}, only in this browser)` : '');
 }
 
 /* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
