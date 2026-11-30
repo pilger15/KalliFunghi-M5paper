@@ -1,4 +1,4 @@
-/* Created by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
 #include "BleProto.h"
 
 #include <stdio.h>
@@ -225,17 +225,18 @@ void ReadWindow::ack(uint32_t offset)
     if (offset > acked_) { acked_ = offset; }
 }
 
-/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
 size_t formatStatus(const StatusInfo& s, char* buf, size_t len)
 {
     int n = snprintf(buf, len,
                      "{\"fw\":\"%s\",\"utc_ms\":%lld,\"clock_valid\":%d,\"last_sync\":%lld,\"bat_pct\":%d,"
                      "\"bat_mv\":%d,\"usb\":%d,\"mode\":\"%s\",\"eff_mode\":\"%s\",\"sd\":\"%s\",\"free_kb\":%lu,"
                      "\"run_no\":%d,\"run_dir\":\"%s\",\"run_start\":%lld,\"last_cal\":%lld,\"window_s\":%d,"
-                     "\"live_fast\":%d}",
+                     "\"live_fast\":%d,\"rtc_ppm\":%.2f,\"rtc_days\":%.1f}",
                      s.fw, (long long)s.utc_ms, (int)s.clock_valid, (long long)s.last_sync, s.bat_pct, s.bat_mv,
                      (int)s.usb, modeName(s.mode), modeName(s.eff_mode), s.sd, (unsigned long)s.free_kb, s.run_no,
-                     s.run_dir, (long long)s.run_start, (long long)s.last_cal, s.window_s, (int)s.live_fast);
+                     s.run_dir, (long long)s.run_start, (long long)s.last_cal, s.window_s, (int)s.live_fast,
+                     s.rtc_ppb / 1000.0, s.rtc_weight_s / 86400.0);
     if (n < 0) { return 0; }
     return ((size_t)n < len) ? (size_t)n : len - 1;
 }

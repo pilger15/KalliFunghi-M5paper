@@ -89,6 +89,7 @@ void App::setup()
     usb_.begin();
 
     settings_.load();
+    setClockDrift();
     clock_.begin();
     rtc_utc_ = clock_.utc();
     rtc_ms_ = millis();
@@ -113,8 +114,9 @@ void App::setup()
     sd_.loadConfig(wifi_);
     // Why the previous run ended: a brown-out, panic or watchdog here explains a series
     // that stops; a plain power-on does not.
-    sd_.event("boot, reset reason %s, battery %d mV, sd %d", resetReasonText(esp_reset_reason()), mv,
-              (int)sd_.mounted());
+    sd_.event("boot, reset reason %s, battery %d mV, sd %d, rtc rate %+.2f ppm (%.1f d)",
+              resetReasonText(esp_reset_reason()), mv, (int)sd_.mounted(), settings_.drift.ppb / 1000.0,
+              settings_.drift.weight_s / 86400.0);
     if (settings_.sync_running) {
         // Wi-Fi start draws current peaks that can brown out a part-charged cell. Without
         // this, a never-synced clock retries 5 min after every boot: a reset loop.
@@ -641,9 +643,9 @@ void App::runSync(bool manual, uint32_t now)
     markDirty(false, now);
 }
 
-/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
 // Bookkeeping of a successful clock sync (Wi-Fi or Bluetooth); the RTC is already set.
-// Also rebases the calibration and run start after the first sync.
+// Also rebases the calibration and run start after the first sync, and learns the RTC rate.
 void App::applySync(int64_t utc, int64_t correction_s, bool was_valid, uint32_t now)
 {
     rtc_utc_ = utc;
@@ -662,9 +664,48 @@ void App::applySync(int64_t utc, int64_t correction_s, bool was_valid, uint32_t 
         }
         bins_cached_ = false;
     }
+    learnDrift(utc, correction_s, was_valid);
     settings_.last_sync_utc = utc;
+    setClockDrift();
     settings_.save();
     sd_.logSync(utc, correction_s);
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+// Clock correction from the learned rate, counted from the last sync (where the RTC
+// was written). Never synced: none.
+void App::setClockDrift()
+{
+    bool synced = settings_.last_sync_utc > 0;
+    clock_.setDrift(settings_.last_sync_utc, synced ? settings_.drift.ppb : 0);
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+// Called by applySync before last_sync_utc moves on. The correction was measured against
+// the corrected time, so the raw RTC error is correction + the offset in use then.
+void App::learnDrift(int64_t utc, int64_t correction_s, bool was_valid)
+{
+    int64_t raw_err = correction_s + clock_.offset();
+    DriftUpdate u = settings_.drift.onSync(settings_.last_sync_utc, utc, raw_err, was_valid);
+    double days = u.span_s / 86400.0;
+    switch (u.outcome) {
+    case DriftOutcome::Started:
+        sd_.event("rtc drift: new window (clock was not valid), rate stays %+.2f ppm", settings_.drift.ppb / 1000.0);
+        break;
+    case DriftOutcome::Waiting:
+        sd_.event("rtc drift: raw error %+lld s over %.1f d, waiting for %.0f d", (long long)u.err_s, days,
+                  kDriftMinSpanS / 86400.0);
+        break;
+    case DriftOutcome::Rejected:
+        sd_.event("rtc drift: raw error %+lld s over %.1f d is out of range (RTC reset?), ignored", (long long)u.err_s,
+                  days);
+        break;
+    case DriftOutcome::Learned:
+        sd_.event("rtc drift: raw error %+lld s over %.1f d = %+.2f ppm, rate now %+.2f ppm (%.1f d)",
+                  (long long)u.err_s, days, u.measured_ppb / 1000.0, settings_.drift.ppb / 1000.0,
+                  settings_.drift.weight_s / 86400.0);
+        break;
+    }
 }
 
 /* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
@@ -813,7 +854,7 @@ void App::applyBleTime(int64_t utc_ms, uint32_t rx_ms)
     markDirty(false, now);
 }
 
-/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
 bleproto::StatusInfo App::bleStatus() const
 {
     bleproto::StatusInfo s;
@@ -833,6 +874,8 @@ bleproto::StatusInfo App::bleStatus() const
     s.last_cal = settings_.cal.last_cal_utc;
     s.window_s = ble_.windowLeftS(millis());
     s.live_fast = ble_fast_;
+    s.rtc_ppb = settings_.drift.ppb;
+    s.rtc_weight_s = settings_.drift.weight_s;
     return s;
 }
 

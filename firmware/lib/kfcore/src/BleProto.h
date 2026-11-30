@@ -1,4 +1,4 @@
-/* Created by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
 // BLE sync protocol: the byte formats of the GATT characteristics (README "Bluetooth").
 // Pure, unit tested; the radio side is src/ble/BleLink.
 //
@@ -59,6 +59,7 @@ constexpr size_t kMaxPacket = 514;        // notification payload at MTU 517
 constexpr size_t kLiveSize = 16;
 constexpr size_t kReadEndSize = 10;
 constexpr size_t kListEndSize = 7;
+constexpr size_t kStatusJsonMax = 400;  // formatStatus buffer, longest values ~370
 
 // CRC-32 (IEEE 802.3, as zlib). Start with crc = 0 and feed the bytes in any split.
 uint32_t crc32Update(uint32_t crc, const uint8_t* p, size_t n);
@@ -160,6 +161,8 @@ struct StatusInfo {
     int64_t last_cal = 0;     // 0 = never
     int window_s = 0;         // seconds until the BLE window ends (0 = held by the connection)
     bool live_fast = false;
+    int32_t rtc_ppb = 0;      // learned RTC rate, + = RTC slow (0 = none)
+    int32_t rtc_weight_s = 0; // data behind it, capped at kDriftMaxWeightS (0 = not learned)
 };
 size_t formatStatus(const StatusInfo& s, char* buf, size_t len);
 

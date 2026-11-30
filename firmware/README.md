@@ -1,4 +1,4 @@
-<!-- Created by Claude Opus 5.5 | Owner: Julian Martus | Review priority: Medium | Reviewed by: None -->
+<!-- Edited by Claude Opus 5.5 | Owner: Julian Martus | Review priority: Medium | Reviewed by: None -->
 
 # KalliFunghi firmware
 
@@ -82,6 +82,17 @@ Every start also runs 2 black/white cycles (`kBootCleanCycles`). For stubborn ma
 
 The clock is set over Bluetooth from the web page: **Sync** switches Bluetooth on (see "Bluetooth sync"). The Wi-Fi hotspot sync below is compiled out for now: `kWifiSync = false` in `config.h` skips auto-sync and hides its Settings row. The code still builds; with `true` auto-sync comes back (a manual hotspot sync would need its own button again).
 
+### Clock rate correction
+
+The BM8563 of this board runs slow by about 42 ppm (3.6 s/day): `sync.csv` gave +29 s over 8.0 days (2026-11-03 to 11-11, +42.0 ppm) and +62 s over 17.2 days (11-13 to 11-30, +41.8 ppm). A constant rate like this comes from the crystal's load capacitance. The BM8563 (PCF8563 clone) has no trim register, so the firmware corrects it (`lib/kfcore/src/RtcDrift`, unit tested):
+
+- **Correction on read, the RTC is never nudged.** `Clock::readRtc` adds `round((raw − last_sync) · rate)` to every reading. The RTC is only written at a sync. Each write would restart the second at an unknown phase, so nudging would lose up to 1 s per step. Corrected time never goes backwards: at +42 ppm one second is skipped about every 6.6 h, a negative rate repeats one. No correction while the clock is not valid (never synced, or VL flag).
+- **Learning at each sync** (Bluetooth or Wi-Fi, `App::applySync`): raw RTC error = the correction + the offset in use at that moment. Errors are summed over a window of syncs, so short syncs in between are not lost. Once the window spans 2 days (`kDriftMinSpanS`; whole seconds give ±6 ppm then), error / span is a measurement. It is blended into the rate as a mean weighted by span, where the old rate counts at most 30 days (`kDriftMaxWeightS`). The first measurement is taken as it is. A window whose error exceeds 100 ppm + 2 s (`kDriftMaxPpb`, `kDriftSlackS`) is an RTC reset, not drift: it is ignored and a new window starts (the 2026-11-13 line in `sync.csv`, +1 794 568 636 s). A sync while the clock was not valid also starts a new window.
+- **First sync on this firmware:** the window starts at the previous sync, so the first sync at least 2 days after the last one learns the rate. No rate is built in.
+- **NVS:** `rtcPpb` (rate, ppb, + = RTC slow), `rtcWeight` (s of data behind it, capped), `rtcWinStart`, `rtcWinErr` (open window).
+- **`error.log`:** the boot line carries `rtc rate +41.85 ppm (25.2 d)`. Each sync adds one `rtc drift:` line: `raw error +62 s over 17.2 d = +41.78 ppm, rate now +41.85 ppm (25.2 d)`, `... waiting for 2 d`, `... out of range (RTC reset?), ignored` or `new window (clock was not valid)`.
+- **Page:** the status shows "Clock rate" (`rtc_ppm`, `rtc_days` in the status JSON).
+
 ### Hotspot (with `kWifiSync`)
 
 - `runSync` connects to the phone hotspot, gets NTP time (`pool.ntp.org`, fallback `ptbtime1.ptb.de`), writes the BM8563 (UTC), then turns Wi-Fi off. The timeout is 20 s.
@@ -124,7 +135,7 @@ Service `4b460000-6b61-6c6c-6966-756e67686900`. Integers little endian.
 
 | UUID | Name | Properties | Content |
 |---|---|---|---|
-| `4b460001-6b61-6c6c-6966-756e67686900` | Status | read | JSON: `fw, utc_ms, clock_valid, last_sync, bat_pct, bat_mv, usb, mode, eff_mode, sd (ok/missing/full/error), free_kb, run_no, run_dir, run_start, last_cal, window_s, live_fast`. Booleans are 0/1, times UTC seconds (0 = never), `utc_ms` is computed at the read. |
+| `4b460001-6b61-6c6c-6966-756e67686900` | Status | read | JSON: `fw, utc_ms, clock_valid, last_sync, bat_pct, bat_mv, usb, mode, eff_mode, sd (ok/missing/full/error), free_kb, run_no, run_dir, run_start, last_cal, window_s, live_fast, rtc_ppm, rtc_days`. Booleans are 0/1, times UTC seconds (0 = never), `utc_ms` is computed at the read (corrected clock). `rtc_ppm`: learned RTC rate (+ = RTC slow, corrected by the firmware), `rtc_days`: days of syncs behind it, capped at 30 (0 = not learned yet). |
 | `4b460002-...` | Time | write | int64 UTC ms. The device waits for the next full second, writes the BM8563 and records the sync like the Wi-Fi sync (`last_sync_utc`, `sync.csv`, `run.txt clock_synced=` on the first sync, rebase of unsynced data, message "Sync ok, clock corrected by N s"). Resolution: the RTC counts whole seconds, so expect up to about 1 s. |
 | `4b460003-...` | Live | notify | 16 B per new sample: `utc u32, co2 u16, temp_c100 i16, rh_c100 u16, lux f32, mode u8 (0 ultra, 1 eco, 2 fast), flags u8 (1 unsynced, 2 SCD41 valid, 4 lux valid)` |
 | `4b460004-...` | Files | write, notify | Request / answer protocol below |

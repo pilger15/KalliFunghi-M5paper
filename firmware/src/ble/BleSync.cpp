@@ -1,4 +1,4 @@
-/* Created by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
 #include "BleSync.h"
 
 #include <Arduino.h>
@@ -82,7 +82,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
     void onMTUChange(uint16_t mtu, NimBLEConnInfo&) override { g_mtu = mtu; }
 };
 
-/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
 class StatusCallbacks : public NimBLECharacteristicCallbacks {
     // Called at offset 0 of a (long) read only, so all parts come from one snapshot.
     void onRead(NimBLECharacteristic* c, NimBLEConnInfo&) override
@@ -100,7 +100,7 @@ class StatusCallbacks : public NimBLECharacteristicCallbacks {
         portEXIT_CRITICAL(&g_mux);
         s.run_dir = run_dir;
         s.utc_ms = utc * 1000 + (int64_t)(millis() - ms);
-        char buf[320];
+        char buf[kStatusJsonMax];
         size_t n = formatStatus(s, buf, sizeof(buf));
         c->setValue((const uint8_t*)buf, n);
     }

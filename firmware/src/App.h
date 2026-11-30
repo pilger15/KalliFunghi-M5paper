@@ -52,6 +52,8 @@ private:
     // Helpers
     void runSync(bool manual, uint32_t now);
     void applySync(int64_t utc, int64_t correction_s, bool was_valid, uint32_t now);
+    void setClockDrift();
+    void learnDrift(int64_t utc, int64_t correction_s, bool was_valid);
     bool startBle(uint32_t now, bool user);
     void stopBle(const char* why, uint32_t now);
     void bleTick(uint32_t now);
