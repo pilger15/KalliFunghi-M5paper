@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "CalReminder.h"
 #include "RunLog.h"
+#include "TempCal.h"
 #include "Types.h"
 
 namespace kf {
@@ -13,7 +14,8 @@ struct Settings {
     PlotRange range = PlotRange::H6;
     SamplingMode mode = SamplingMode::Eco;
     bool auto_sync = true;
-    float temp_offset = 0.0f;
+    float temp_offset_eco = 0.0f;   // SCD41 offset in Eco and Ultra (degC)
+    float temp_offset_fast = 0.0f;  // SCD41 offset in Fast (more self-heating)
     int64_t last_sync_utc = 0;      // 0 = never synced
     CalReminder cal;                // last_cal_utc 0 = never calibrated, base_utc 0 = not set yet
     bool cal_migrated = false;      // not stored: load() converted the old calibration state
@@ -29,6 +31,10 @@ struct Settings {
     // caller saves).
     void load();
     void save() const;
+
+    /* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+    float& offsetFor(SamplingMode m) { return usesFastOffset(m) ? temp_offset_fast : temp_offset_eco; }
+    float offsetFor(SamplingMode m) const { return usesFastOffset(m) ? temp_offset_fast : temp_offset_eco; }
 };
 
 } // namespace kf

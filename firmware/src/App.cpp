@@ -155,7 +155,7 @@ void App::setup()
         if (Wire.endTransmission() == 0) { KF_TRACE("i2c port A: 0x%02x", a); }
     }
 #endif
-    scd_.begin(Wire, settings_.temp_offset, !settings_.asc_off_persisted);
+    scd_.begin(Wire, settings_.temp_offset_eco, !settings_.asc_off_persisted);   // setMode below sets the mode's
     if (scd_.ascPersistedNow() && !settings_.asc_off_persisted) {
         settings_.asc_off_persisted = true;
         settings_.save();
@@ -171,7 +171,7 @@ void App::setup()
     uint32_t now = millis();
     psm_.begin(now, settings_.mode, false);
     last_state_ = psm_.state();
-    scd_.setMode(psm_.samplingMode(), now);
+    scd_.setMode(psm_.samplingMode(), settings_.offsetFor(psm_.samplingMode()), now);
     next_sample_ms_ = now + 1000;
     next_refresh_ms_ = now;
     last_flush_ms_ = now;
@@ -222,8 +222,17 @@ void App::loop()
 
     handleTouch(now);
     bleTick(now);
+    clearTick(now);
     applySensorMode(now);
     sample(now);
+    // "settling N min" on the tiles: one refresh per minute step and at the end (also on
+    // battery, where the next routine refresh may be 5 min away). Samples wake the loop at
+    // least every 30 s, so a step shows within 30 s.
+    int settle_min = settleMinutes(millis());
+    if (settle_min != settling_shown_) {
+        settling_shown_ = settle_min;
+        markDirty(false, now);
+    }
     calibration(now);
     autoSync(now);
     refresh(now);
@@ -310,16 +319,12 @@ void App::act(const Hit& h, uint32_t now)
         break;
     case Target::OffsetMinus:
     case Target::OffsetPlus: {
-        float o = settings_.temp_offset + (h.target == Target::OffsetPlus ? kTempOffsetStep : -kTempOffsetStep);
+        // The offset of the mode running now (Eco also serves Ultra).
+        float cur = settings_.offsetFor(scd_.mode());
+        float o = roundOffset(cur + (h.target == Target::OffsetPlus ? kTempOffsetStep : -kTempOffsetStep));
         if (o < kTempOffsetMin) { o = kTempOffsetMin; }
         if (o > kTempOffsetMax) { o = kTempOffsetMax; }
-        if (o != settings_.temp_offset) {
-            settings_.temp_offset = o;
-            settings_.save();
-            scd_.setTemperatureOffset(o, now);
-            waiting_for_scd_ = false;
-            next_sample_ms_ = now + sampleIntervalMs();
-        }
+        if (o != cur) { changeOffset(scd_.mode(), o, "device", now); }
         markDirty(false, now);
         break;
     }
@@ -389,7 +394,7 @@ void App::act(const Hit& h, uint32_t now)
     }
 }
 
-/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
 void App::applySensorMode(uint32_t now)
 {
     SamplingMode want = psm_.samplingMode();
@@ -398,11 +403,11 @@ void App::applySensorMode(uint32_t now)
     if (calibrating_) { return; }
     KF_TRACE("sensor mode %d -> %d", (int)scd_.mode(), (int)want);
     flush(now, true);
-    scd_.setMode(want, now);
+    scd_.setMode(want, settings_.offsetFor(want), now);
     waiting_for_scd_ = false;
     shot_pending_ = false;
     scd_missed_ = 0;
-    // First reading after the change is discarded inside Scd41Sensor.
+    // Readings of the settle time after the change are discarded inside Scd41Sensor.
     next_sample_ms_ = now + ((want == SamplingMode::Ultra) ? 0 : sampleIntervalMs());
     markDirty(false, now);
 }
@@ -425,7 +430,7 @@ void App::napOrDelay(uint32_t ms)
     else { board::nap(ms); }
 }
 
-/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
 void App::sample(uint32_t now)
 {
     Scd41Sensor::Reading r{};
@@ -466,7 +471,10 @@ void App::sample(uint32_t now)
         sample_wait_since_ = now;
     }
     bool ok = scd_.poll(r);
-    if (!ok && scd_.present() && !scd_.error()
+    // While the sensor settles after a restart its readings are dropped: no waiting for
+    // them, the light value is still logged.
+    bool settling = scd_.settleLeftMs(now) > 0;
+    if (!ok && !settling && scd_.present() && !scd_.error()
         && diff(now, sample_wait_since_) < (int32_t)kScdDataReadyMaxWaitMs) {
         // Sensor cycle not done yet: come back in a second.
         next_sample_ms_ = now + kScdDataReadyRetryMs;
@@ -485,12 +493,18 @@ void App::sample(uint32_t now)
 void App::recordSample(bool scd_ok, const Scd41Sensor::Reading& r, bool lux_ok, float lux)
 {
     uint32_t now = millis();
+    // Settle time after a restart: no data on purpose, not a missing sensor.
+    bool settling = !scd_ok && scd_.settleLeftMs(now) > 0;
+    syncTempWindow();
     if (scd_ok) {
         scd_missed_ = 0;
+        temp_win_.add(now, r.temp_c);
         if (scd_reinits_ > 0) {
             sd_.event("scd41 data back after %lu reinits", (unsigned long)scd_reinits_);
             scd_reinits_ = 0;
         }
+    } else if (settling) {
+        // nothing: counted neither as missed nor as "no sensor data"
     } else if (++scd_missed_ >= kScdMissedIntervalsReinit) {
         // No data for 3 intervals (unplugged, brown-out, I2C error): re-init, which also
         // re-applies ASC off and the offset a brown-out would have lost.
@@ -511,7 +525,7 @@ void App::recordSample(bool scd_ok, const Scd41Sensor::Reading& r, bool lux_ok, 
     // A sample with no sensor value is not logged to the CSV; the error log notes when
     // that starts and stops (once each, not every interval).
     if (!scd_ok && !lux_ok) {
-        if (!no_data_reported_) {
+        if (!no_data_reported_ && !settling) {
             sd_.event("no sensor data (scd41 %d, veml7700 %d), samples not logged", (int)scd_.present(),
                       (int)light_.present());
             no_data_reported_ = true;
@@ -542,6 +556,7 @@ void App::recordSample(bool scd_ok, const Scd41Sensor::Reading& r, bool lux_ok, 
     ble_.notifyLive(s);
     latest_ = s;
     have_latest_ = true;
+    heartbeat();
     ++samples_;
     if (bins_cached_) {
         for (int f = 0; f < kFieldCount; ++f) {
@@ -561,6 +576,9 @@ void App::calibration(uint32_t now)
     int corr = 0;
     bool ok = scd_.forcedRecalibration(kFrcTargetPpm, corr, now);
     calibrating_ = false;
+    // An offset changed on the device during the warm-up was stored, not yet sent.
+    float want = settings_.offsetFor(scd_.mode());
+    if (want != scd_.temperatureOffset()) { scd_.setTemperatureOffset(want, now); }
     waiting_for_scd_ = false;
     next_sample_ms_ = now + sampleIntervalMs();
     char msg[64];
@@ -756,6 +774,8 @@ void App::bleTick(uint32_t now)
     int64_t utc_ms;
     uint32_t rx_ms;
     if (ble_.takeTime(utc_ms, rx_ms)) { applyBleTime(utc_ms, rx_ms); }
+    bleproto::Request cmd;
+    if (ble_.takeCommand(cmd)) { bleCommand(cmd, now); }
 
     bool fast = ble_.fastWanted() && !calibrating_;
     if (fast != ble_fast_) {
@@ -813,7 +833,7 @@ void App::applyBleTime(int64_t utc_ms, uint32_t rx_ms)
     markDirty(false, now);
 }
 
-/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
 bleproto::StatusInfo App::bleStatus() const
 {
     bleproto::StatusInfo s;
@@ -833,10 +853,170 @@ bleproto::StatusInfo App::bleStatus() const
     s.last_cal = settings_.cal.last_cal_utc;
     s.window_s = ble_.windowLeftS(millis());
     s.live_fast = ble_fast_;
+    uint32_t now = millis();
+    s.toff_eco = settings_.temp_offset_eco;
+    s.toff_fast = settings_.temp_offset_fast;
+    s.toff_mode = usesFastOffset(scd_.mode()) ? SamplingMode::Fast : SamplingMode::Eco;
+    s.settle_s = (int)((scd_.settleLeftMs(now) + 999) / 1000);
+    // A restart not yet seen by recordSample() still empties the window here.
+    if (scd_.restarts() == temp_win_restarts_) {
+        TempWindow::Stats st = temp_win_.stats(now);
+        s.cal_n = st.n;
+        s.cal_mean = st.mean;
+        s.cal_spread = st.spread;
+        s.cal_span_s = (int)(st.span_ms / 1000);
+    }
+    s.clearing = clearing_;
     return s;
 }
 
 /* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+// USB only: the dot next to the plug mark toggles with every recorded sample, as one
+// tiny DU patch (no full refresh, panel stays in standby). On battery the panel sleeps
+// between idle refreshes and any update after sleep is a full GC16, so no dot there.
+// Runs in the loop like every other SD/SPI user, never during a frame push.
+void App::heartbeat()
+{
+    heartbeat_ = !heartbeat_;
+    if (!psm_.usb() || dirty_ || ui_.heartbeatRect().w == 0) { return; }   // a pending frame draws it
+    if (!display_.beginPatch()) { return; }
+    ui_.drawHeartbeat(heartbeat_);
+    display_.endPatch();
+    display_.rest(false);
+}
+
+/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+void App::syncTempWindow()
+{
+    if (scd_.restarts() != temp_win_restarts_) {
+        temp_win_.clear();
+        temp_win_restarts_ = scd_.restarts();
+    }
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+void App::changeOffset(SamplingMode which, float value, const char* source, uint32_t now)
+{
+    SamplingMode key = usesFastOffset(which) ? SamplingMode::Fast : SamplingMode::Eco;
+    float& slot = settings_.offsetFor(key);
+    float old = slot;
+    slot = value;
+    settings_.save();
+    // Written to the sensor only if this offset is in use; the other one goes in at the
+    // next mode change. Not during an FRC: it would reset the warm-up (written after it).
+    if (usesFastOffset(scd_.mode()) == usesFastOffset(key) && !calibrating_) {
+        scd_.setTemperatureOffset(value, now);
+        waiting_for_scd_ = false;
+        next_sample_ms_ = now + sampleIntervalMs();
+    }
+    char iso[24];
+    formatIsoUtc(utcNow(), iso, sizeof(iso));
+    sd_.event("temp offset %s %.1f -> %.1f degC (%s)", modeName(key), (double)old, (double)value, source);
+    sd_.runInfo("temp_offset=%s,%s,%.1f,%.1f,%s", iso, modeName(key), (double)old, (double)value, source);
+    KF_TRACE("temp offset %s %.2f -> %.2f (%s)", modeName(key), (double)old, (double)value, source);
+    markDirty(false, now);
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+void App::bleCommand(const bleproto::Request& c, uint32_t now)
+{
+    using namespace bleproto;
+    uint8_t out[kCalTempEndSize];
+    switch (c.op) {
+    case kOpSetOffset: {
+        float old = settings_.offsetFor(c.mode);
+        float v = c.value_c100 / 100.0f;
+        if (!offsetInRange(v)) {
+            ble_.reply(out, encodeSetOffsetEnd(kOutOfRange, c.mode, old, old, out));
+            return;
+        }
+        if (calibrating_) {
+            ble_.reply(out, encodeSetOffsetEnd(kBusy, c.mode, old, old, out));
+            return;
+        }
+        if (v != old) { changeOffset(c.mode, v, "app", now); }
+        ble_.reply(out, encodeSetOffsetEnd(kOk, c.mode, old, v, out));
+        break;
+    }
+    case kOpCalTemp: {
+        syncTempWindow();
+        SamplingMode m = scd_.mode();
+        float cur = settings_.offsetFor(m);
+        float ref = c.value_c100 / 100.0f;
+        TempCalOutcome o = evaluateTempCal(temp_win_.stats(now), m, cur, ref, scd_.runningMs(now), kTempCalMinRunMs);
+        if (o.result == TempCalResult::Ok && calibrating_) {
+            ble_.reply(out, encodeCalTempEnd(kBusy, 0, m, cur, cur, o.mean, o.spread, o.n, out));
+            return;
+        }
+        Status st = (o.result == TempCalResult::Ok) ? kOk : kRefused;
+        sd_.event("temp calibration %s: reference %.2f, mean %.2f, spread %.2f, n %d: %s", modeName(m), (double)ref,
+                  (double)o.mean, (double)o.spread, o.n, tempCalResultText(o.result));
+        if (o.result == TempCalResult::Ok && o.new_offset != cur) { changeOffset(m, o.new_offset, "reference", now); }
+        ble_.reply(out, encodeCalTempEnd(st, (uint8_t)o.result, m, cur, o.new_offset, o.mean, o.spread, o.n, out));
+        break;
+    }
+    case kOpClearSd: {
+        if (clearing_ || calibrating_) {
+            ble_.reply(out, encodeClearEnd(kBusy, 0, 0, 0, out));
+            return;
+        }
+        // Rows and events go to the card first; if that fails nothing is deleted.
+        ble_.abortRead();
+        bool flushed = sd_.flush() && sd_.queued() == 0 && sd_.flushEvents();
+        if (!flushed || !sd_.beginClear()) {
+            sd_.event("sd clear over bluetooth refused: card not ready");
+            ble_.reply(out, encodeClearEnd(kSdError, 0, 0, 0, out));
+            return;
+        }
+        sd_.event("sd clear over bluetooth started");
+        clearing_ = true;
+        clear_sent_ = 0;
+        clear_progress_ms_ = now;
+        ble_.setBusy(true);
+        KF_TRACE("sd clear started");
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+// Deletes for at most 40 ms per loop pass, reports progress every second, then starts
+// the new run. Sampling continues in between; rows stay queued in RAM meanwhile
+// (flush() holds them back) and go into the new run.
+void App::clearTick(uint32_t now)
+{
+    using namespace bleproto;
+    if (!clearing_) { return; }
+    bool finished = sd_.clearStep(40);
+    const SdStore::ClearStats& st = sd_.clearStats();
+    uint16_t deleted = (uint16_t)(st.files + st.dirs);
+    if (!finished) {
+        if (deleted != clear_sent_ && diff(now, clear_progress_ms_) >= 1000) {
+            uint8_t p[kClearProgressSize];
+            ble_.reply(p, encodeClearProgress(deleted, p));
+            clear_sent_ = deleted;
+            clear_progress_ms_ = now;
+        }
+        return;
+    }
+    clearing_ = false;
+    ble_.setBusy(false);
+    uint32_t kb = (uint32_t)(st.bytes / 1024);
+    sd_.event("sd cleared over bluetooth: %u files, %u folders, %lu KB freed%s", (unsigned)st.files,
+              (unsigned)st.dirs, (unsigned long)kb, st.failed ? ", STOPPED ON AN ERROR" : "");
+    // The current run's folder is gone: a new run, numbered past every run so far.
+    bool run_ok = startRun(now, false);
+    if (!run_ok) { sd_.event("no new measurement after sd clear: card not ready"); }
+    sd_.flushEvents();
+    uint8_t out[kClearEndSize];
+    ble_.reply(out, encodeClearEnd(st.failed ? kSdError : kOk, st.files, st.dirs, kb, out));
+    setMessage(st.failed ? "SD clear stopped on an error" : "SD card cleared, new measurement started", now,
+               kMessageMs);
+}
+
+/* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
 // New measurement run: folder mNNN_<local date> (or mNNN_unsynced) with run.txt, number
 // one above both NVS and the card. Then the plots start empty. The caller has flushed
 // the old run's rows.
@@ -856,7 +1036,8 @@ bool App::startRun(uint32_t now, bool automatic)
     }
     r.start_utc = utc;
     r.last_cal_utc = settings_.cal.last_cal_utc;
-    r.temp_offset = settings_.temp_offset;
+    r.temp_offset_eco = settings_.temp_offset_eco;
+    r.temp_offset_fast = settings_.temp_offset_fast;
     if (!sd_.startRun(r)) { return false; }
     settings_.run_no = r.run;
     snprintf(settings_.run_dir, sizeof(settings_.run_dir), "%s", r.dir);
@@ -872,7 +1053,7 @@ bool App::startRun(uint32_t now, bool automatic)
     return true;
 }
 
-/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
 // The current run as kept in NVS. Calibration and offset are today's values: only used
 // when run.txt must be recreated on another card.
 RunInfo App::runFromSettings() const
@@ -882,7 +1063,8 @@ RunInfo App::runFromSettings() const
     snprintf(r.dir, sizeof(r.dir), "%s", settings_.run_dir);
     r.start_utc = settings_.run_start_utc;
     r.last_cal_utc = settings_.cal.last_cal_utc;
-    r.temp_offset = settings_.temp_offset;
+    r.temp_offset_eco = settings_.temp_offset_eco;
+    r.temp_offset_fast = settings_.temp_offset_fast;
     return r;
 }
 
@@ -954,6 +1136,7 @@ void App::prepareBins(uint32_t now)
     }
 
     if (bins_cached_ && bins_range_ == settings_.range && bins_cols_ == cols && utc < bins_t1_) { return; }
+    if (clearing_) { return; }   // the day files are being deleted; rebuilt after the new run starts
     int64_t t1 = utc + range / 48;
     int64_t t0 = t1 - range;
     for (int f = 0; f < kFieldCount; ++f) { bins_[f]->begin(t0, t1, cols); }
@@ -1017,7 +1200,8 @@ void App::buildModel(UiModel& m, uint32_t now)
     }
     snprintf(m.ble_note, sizeof(m.ble_note), "%s", ble_note_);
     m.auto_sync = settings_.auto_sync;
-    m.temp_offset = settings_.temp_offset;
+    m.temp_offset = settings_.offsetFor(scd_.mode());
+    m.temp_offset_fast = usesFastOffset(scd_.mode());
     m.last_cal_utc = settings_.cal.last_cal_utc;
     m.run_no = settings_.run_no;
     m.run_start_utc = settings_.run_start_utc;
@@ -1025,6 +1209,8 @@ void App::buildModel(UiModel& m, uint32_t now)
     bool scd_ok = scd_.present() && scd_missed_ < kScdMissedIntervalsReinit;
     m.sensor_ok[0] = m.sensor_ok[1] = m.sensor_ok[2] = scd_ok;
     m.sensor_ok[3] = light_.present();
+    m.scd_settle_min = scd_ok ? settleMinutes(now) : 0;
+    m.heartbeat = heartbeat_;
     if (view_ != View::Settings) { prepareBins(now); }
     for (int f = 0; f < kFieldCount; ++f) {
         m.bins[f] = bins_[f];
@@ -1066,8 +1252,11 @@ void App::refresh(uint32_t now)
 }
 
 /* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+// Also called with force from prepareBins and mode changes.
 void App::flush(uint32_t now, bool force)
 {
+    // Clear SD running: rows wait in RAM (256 rows, 21 min in Fast) for the new run.
+    if (clearing_) { return; }
     if (sd_.queued() == 0 && sd_.pendingEvents() == 0) { return; }
     // After a failed write, retry sooner so a re-inserted card is picked up quickly.
     uint32_t interval = sd_.problem() ? kSdRetryMs : kSdFlushMs;
@@ -1115,6 +1304,10 @@ void App::sleep(uint32_t now)
     }
     if (touching || taps_.windowOpen()) {
         delay(10);
+        return;
+    }
+    if (clearing_) {   // Clear SD continues on the next pass
+        delay(1);
         return;
     }
     // Bluetooth: no light sleep (the controller has no sleep clock configured, the link

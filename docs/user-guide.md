@@ -45,7 +45,7 @@ Use **Eco** for normal operation. Choose **Ultra-Eco** when the device should ru
 
 Battery times are first estimates and will be updated after measurements.
 
-On USB power the device switches to full speed by itself and shows a plug symbol in the sidebar. It can take up to 10 min until it notices the cable. Unplugged, it returns to your chosen mode; when the battery is full this can take longer.
+On USB power the device switches to full speed by itself and shows a plug symbol in the sidebar. The small dot next to it switches between filled and empty with every new reading, so you can see that the device is measuring (on battery there is no dot: it would cost too much power). It can take up to 10 min until it notices the cable. Unplugged, it returns to your chosen mode; when the battery is full this can take longer.
 
 ## Syncing the clock
 
@@ -85,7 +85,7 @@ Tap **Settings** in the sidebar; tap it again or double tap to leave. Settings a
 | --- | --- | --- |
 | Plot range | 1 h, 6 h, 24 h, 7 d | 6 h |
 | Sampling mode | Ultra-Eco, Eco, Fast | Eco |
-| Temperature offset | 0 to 10 °C in 0.5 steps | 0 °C |
+| Temperature offset (of the mode in use) | 0 to 10 °C in 0.5 steps | 0 °C |
 | CO2 calibration | Calibrate CO2 now | — |
 | Measurement | New measurement | — |
 
@@ -99,7 +99,7 @@ You can also calibrate at any time with **Calibrate CO2 now** in Settings: same 
 
 **New measurement:** tap it when you start a new grow batch. After you confirm, the device starts a new run: the plots start empty and the data goes into a new folder on the SD card. Earlier data stays on the card. The device then offers the CO2 calibration (**Yes** or **Later**); right before a new batch is a good time for it. If the SD card is missing or full, no new run is started.
 
-**Temperature offset:** the device warms itself slightly, so temperature can read a little high and humidity a little low. After 30 min next to a trusted thermometer, set the difference as the offset (shown temperature minus thermometer). The offset can only lower the reading.
+**Temperature offset:** the sensor warms itself, so temperature can read a little high and humidity a little low. It warms more in Fast mode (on USB power, or with the page's Fast samples) than in Eco, so each mode has its own offset; Ultra-Eco uses the Eco one. The offset is subtracted from the reading and can only lower it. On the device, **−/+** changes the offset of the mode running now; the line under "Temp offset" says which ("for Eco" or "for Fast"). The easiest way to set it is the KalliFunghi Sync page (see "Temperature offset on the page"). After a change, or after a mode change, the temperature, humidity and CO2 values pause for 2 to 6 min while the sensor applies the offset (longer for larger offsets): their tiles show "settling" and the plots get a short gap; light keeps being logged. Separately, after a switch between Eco and Fast the sensor takes about 10 min to reach its new temperature.
 
 ## Data and battery
 
@@ -119,6 +119,12 @@ An empty field means that sensor was not connected at that moment.
 
 **Download over Bluetooth:** connect the KalliFunghi Sync page (see "Syncing the clock"). The file list shows each measurement with its day files, plus `error.log` and `sync.csv`. **Download** saves one file, **Download all new** fetches every file that is new or has grown since the last download in this browser; only the new part is transferred, and an interrupted download continues where it stopped. Files land in the browser's normal Downloads folder, named after the measurement and the file, for example `m004_2026-11-03_2026-11-05.csv`. On a PC you can choose a folder once (**Save to folder…**); the files then go into one subfolder per measurement. A day of Eco data is about 150 KB.
 
+**Clear SD card** (on the page, under Files): deletes all measurements on the SD card, including the running one, plus old day files from older firmware. `error.log`, `sync.csv` and the settings file stay. Before anything is deleted the page warns you if files on the card are not yet downloaded into this browser and offers **Download all new first**; then type `delete` and press **Delete on the card**. The device saves its latest readings first, keeps measuring while it deletes, then starts a new measurement (the next run number) and notes the deletion in `error.log`. Copies already downloaded into the browser stay.
+
+**Help on the page:** the **Help** button at the top explains connecting, the sampling modes, downloads, the temperature offset and its pause, CO2 calibration, Clear SD card and the battery in short.
+
+**Temperature offset on the page:** when connected, the **Temperature offset** box shows both offsets (Eco and Fast) and which one is in use. Type a value (0 to 10 °C, 0.1 steps) and press **Save**. To calibrate instead, place a trusted thermometer right next to the sensor for at least 30 min in the mode you want to calibrate (keep the device on USB, or tick Fast samples, for Fast), type the thermometer's reading and press **Calibrate**. The device compares it with its own readings of the last 3 min and corrects the offset of the mode running now. The line above the button shows whether the readings are stable. The device refuses, and the page says why, when the readings are not steady (more than 0.3 °C apart), when the sensor restarted or the mode changed in the last 2 to 3 min, in Ultra-Eco, or when the result would be outside 0 to 10 °C. The page shows the old and the new offset; the new one shows in the readings after 2 to 6 min.
+
 The page keeps the downloaded data in the browser, so the **Charts** (CO2, temperature, humidity, light per measurement, with 1 h to whole-run ranges, zoom and values on hover) also work later without the device and without internet. **Export CSV** saves a whole measurement as one file. **Clear cache** deletes the copy in the browser, not the files on the device.
 
 **Copy from the SD card:** switch the device off first, then take out the SD card. Readings are written every 5 min, so the last few minutes before switching off may be missing.
@@ -137,7 +143,9 @@ The page keeps the downloaded data in the browser, so the **Charts** (CO2, tempe
 | "! SD" in the sidebar | SD card missing, full or damaged. The device keeps measuring and saves again once a working card is in. |
 | "Cal due" in the sidebar | CO2 calibration is due, see Settings. |
 | CO2 reads far too high or low | Calibrate outdoors (see Settings). |
-| Temperature reads high | Set the temperature offset (see Settings). |
+| Temperature reads high | Set the temperature offset of the mode in use (see Settings), or calibrate it on the page. |
+| Temperature jumps after a mode change | Normal: Fast warms the sensor more than Eco, and it takes several minutes to reach the new temperature. Each mode has its own offset. |
+| Page: "Not changed: readings not stable" | Wait until the temperature is steady (no door opening, no hand near the sensor) and try again. |
 | No plug symbol on USB | Normal for up to 10 min after plugging in. |
 | Faint ghost images on screen | Switch the device off and on; it cleans the screen at every start. |
 | Screen does not react | Wait until the screen has finished changing, then tap again. |

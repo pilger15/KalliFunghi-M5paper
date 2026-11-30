@@ -21,6 +21,7 @@ The hotspot name and password are not in git. Copy `lib/kfcore/src/secrets.examp
 | `bench_usb`, `bench_usb_sleep` | USB-detection bench sketch (`bench/usb_detect`) |
 | `epd_clean` | One-off e-ink cleaning: sets VCOM, runs INIT and black/white cycles (`bench/epd_clean`) |
 | `ble_leak` | Free heap across repeated NimBLE start/stop cycles, trace over USB (`bench/ble_leak`) |
+| `scd41_settle` | SCD41 readings after restarts in Eco and Fast, CSV over USB (`bench/scd41_settle`) |
 | `native` | Unit tests of `lib/kfcore` on the PC (needs gcc/g++ on PATH) |
 
 ```bash
@@ -41,9 +42,9 @@ pio test -e native
   - mode (Ultra / Eco / Fast); `*` = interactive
   - age of the last sync
   - Home view only: age of the last CO2 calibration (`CO2 cal 12d`, `<1d` or `never`) and the run (`Run 4, day 12`; day 1 is the start date, local time)
-  - marks: `! Clock` (never synced, or last sync more than 30 days ago), plug icon (USB power), `! SD` (card missing, full or failing), `Cal due`
+  - marks: `! Clock` (never synced, or last sync more than 30 days ago), plug icon (USB power) with a heartbeat dot next to it that toggles with every recorded sample (a tiny DU patch, not counted toward the full refresh every 10 partials; USB only, because on battery the panel sleeps between idle refreshes and any update after sleep is a full GC16), `! SD` (card missing, full or failing), `Cal due`
   - buttons **Sync** (Bluetooth on for 2 min) and **Settings**
-- **Settings:** plot range (1 h, 6 h, 24 h, 7 d), sampling mode, auto-sync on/off (only with `kWifiSync`), SCD41 temperature offset (0 to 10 degC in 0.5 steps), **Calibrate CO2 now** (with the date of the last calibration), **New measurement** (with the current run and its start date).
+- **Settings:** plot range (1 h, 6 h, 24 h, 7 d), sampling mode, auto-sync on/off (only with `kWifiSync`), SCD41 temperature offset of the mode running now (0 to 10 degC in 0.5 steps; the label says "for Eco" or "for Fast"), **Calibrate CO2 now** (with the date of the last calibration), **New measurement** (with the current run and its start date).
 - **Interactive mode:** any touch starts it for 5 min; every touch restarts the timer.
 
 ### Tap vs double tap
@@ -70,7 +71,13 @@ The SCD41's CO2 reading depends on air pressure. The firmware sets the sensor al
 
 ### Temperature offset
 
-The M5Paper back gets warm (ESP32, charger, e-ink driver), which makes the SCD41 read too high and the humidity too low. Mount the sensor away from the M5Paper, on a cable. Then compare against a reference thermometer and set the offset in Settings. The offset is applied in the sensor and is re-applied on every boot.
+The M5Paper back gets warm (ESP32, charger, e-ink driver), which makes the SCD41 read too high and the humidity too low. Mount the sensor away from the M5Paper, on a cable. The SCD41 also heats itself, more in Fast (periodic, 5 s) than in Eco (low-power periodic, 30 s), so there is **one offset per mode** (NVS `toffEco`, `toffFast`; Ultra uses the Eco one). The offset is subtracted inside the sensor (it can only lower the reading, 0 to 10 degC) and is written whenever the mode changes (including USB switching to Fast and the page's Fast checkbox), on every boot and after every reinit.
+
+- **Migration:** firmware before 2026.11.30 had one offset (`toffset`). At the first boot its value becomes the start value of both modes. `toffset` keeps being written with the Eco value, so an older firmware after a downgrade still finds a sensible value. A fresh device starts at 0 degC in both modes.
+- **Setting it:** on the device, Settings **−/+** changes the offset of the mode running now in 0.5 steps. On the page the two offsets are number fields (0.1 steps), or **Calibrate from reference temperature**: the page sends only the thermometer reading, the device computes `new = current offset + (mean reading of the last 3 min − reference)`, rounded to 0.1 degC (`kfcore/TempCal`). It refuses (and says why) in Ultra, with fewer than 2 min of readings since the last sensor restart (5 readings in Eco, 20 in Fast; the window is emptied by every mode change, offset change, reinit and FRC), with a spread above 0.3 degC, or if the result is outside 0 to 10 degC.
+- **Logging:** every change goes to `error.log` (`temp offset fast 4.0 -> 4.5 degC (app)`; source `device`, `app` or `reference`, each calibration attempt with reference, mean, spread and count) and to the run's `run.txt` as `temp_offset=<utc>,<mode>,<old>,<new>,<source>`.
+- **Settling after a restart:** measured with `bench/scd41_settle` on 2026-11-30, sensor on its 20 cm cable, room 22.0 to 22.2 °C by a reference thermometer. After every start (stop → start, with or without a new offset) the SCD41 first reports the temperature **without the offset** (but with its self-heating), then blends the offset in exponentially with a time constant of 55 to 65 s, the same in Eco and Fast. The first reading is therefore too high by the full offset: +4.1 °C at offset 4.0, +4.5 at 4.5, +8 at 8, none at 0 (Fast: first reading 26.1 °C at offsets 4.0 and 4.5, settled 22.1 vs 21.6). Restarts repeated to within 0.05 °C. The firmware discards readings for `75 s × ln(offset / 0.1 °C)`, at least 20 s (`settleMsForOffset`, `kScdSettleTauMs` with margin): 20 s at 0.1, 2.4 min at 0.7, 4.6 min at 4.0, 5.8 min at 10. Logged light values continue meanwhile; the CO2, temperature and humidity tiles show "settling" (one refresh when it starts and one when it ends, also on battery), and the discarded readings count neither as missed (no reinit) nor as "no sensor data". This was the +2.5 °C jump after changing the offset: only the first reading used to be discarded.
+- **Self-heating per mode (this unit, same session):** with offset 4.0 the settled reading was 18.8 °C in Eco and 22.1 to 22.2 °C in Fast against 22.0 to 22.2 °C on the thermometer, so the right offsets were about **0.7 °C (Eco)** and **4.2 °C (Fast)**: Fast heats the sensor 3.5 °C more. Humidity agrees once the temperature is corrected (Eco 48.2 % at 18.8 °C ≈ 39 % at 22.2 °C, thermometer 41 %). After a switch from Fast to Eco the sensor cools for about 8 min, after Eco to Fast it warms for about 10 min: real temperature changes, not discarded. Sensirion's default offset of 4 °C fits Fast here, not Eco. Between units expect up to about ±1 °C (SCD41 accuracy ±0.8 °C), so calibrate each device per mode.
 
 ### E-ink VCOM and ghosting
 
@@ -124,7 +131,7 @@ Service `4b460000-6b61-6c6c-6966-756e67686900`. Integers little endian.
 
 | UUID | Name | Properties | Content |
 |---|---|---|---|
-| `4b460001-6b61-6c6c-6966-756e67686900` | Status | read | JSON: `fw, utc_ms, clock_valid, last_sync, bat_pct, bat_mv, usb, mode, eff_mode, sd (ok/missing/full/error), free_kb, run_no, run_dir, run_start, last_cal, window_s, live_fast`. Booleans are 0/1, times UTC seconds (0 = never), `utc_ms` is computed at the read. |
+| `4b460001-6b61-6c6c-6966-756e67686900` | Status | read | JSON: `proto, fw, utc_ms, clock_valid, last_sync, bat_pct, bat_mv, usb, mode, eff_mode, sd (ok/missing/full/error), free_kb, run_no, run_dir, run_start, last_cal, window_s, live_fast`, and from protocol 2 `toff_eco, toff_fast` (degC), `toff_mode` (eco/fast, the offset in use), `settle_s` (discard time left after a sensor restart), `cal_n, cal_mean, cal_spread, cal_span_s` (the calibration window: readings of the last 3 min since the last restart), `clearing`. Booleans are 0/1, times UTC seconds (0 = never), `utc_ms` is computed at the read. A device without `proto` speaks protocol 1. |
 | `4b460002-...` | Time | write | int64 UTC ms. The device waits for the next full second, writes the BM8563 and records the sync like the Wi-Fi sync (`last_sync_utc`, `sync.csv`, `run.txt clock_synced=` on the first sync, rebase of unsynced data, message "Sync ok, clock corrected by N s"). Resolution: the RTC counts whole seconds, so expect up to about 1 s. |
 | `4b460003-...` | Live | notify | 16 B per new sample: `utc u32, co2 u16, temp_c100 i16, rh_c100 u16, lux f32, mode u8 (0 ultra, 1 eco, 2 fast), flags u8 (1 unsynced, 2 SCD41 valid, 4 lux valid)` |
 | `4b460004-...` | Files | write, notify | Request / answer protocol below |
@@ -138,11 +145,17 @@ Service `4b460000-6b61-6c6c-6966-756e67686900`. Integers little endian.
 | `02 offset:u32 path` READ | `83 offset:u32 data...`, then `84 status:u8 size:u32 crc32:u32` |
 | `03 offset:u32` ACK | (flow control) |
 | `04` ABORT | `84` with status aborted |
+| `05 mode:u8 c100:u16` SET_OFFSET (protocol 2) | `85 status:u8 mode:u8 old:i16 new:i16` (degC × 100; mode 1 Eco, 2 Fast) |
+| `06 ref_c100:i16` CAL_TEMP (protocol 2) | `86 status:u8 reason:u8 mode:u8 old:i16 new:i16 mean:i16 spread:u16 n:u8`; reason 0 ok, 1 Ultra, 2 not enough readings, 3 not stable, 4 result out of range, 5 not warmed up |
+| `07 "CLEAR"` CLEAR_SD (protocol 2) | `88 deleted:u16` about once a second, then `87 status:u8 files:u16 dirs:u16 freed_kb:u32` |
 | bad request | `8F status:u8` |
+
+Protocol 2 keeps every protocol 1 request unchanged. A protocol 1 device answers the new requests with `8F` bad request; the page only shows the new controls when the status has `proto` ≥ 2. Only one protocol 2 request runs at a time (a second one gets `8F` busy); while CLEAR_SD runs, LIST, READ and new requests get `8F` busy.
 
 - **Order:** the page sends one GATT operation at a time (Chrome rejects overlapping ones, e.g. the 5 s status poll during a READ write).
 - **Paths** are relative to `/log`: `error.log`, `sync.csv` and `<run folder>/<file>` (all files of every run folder). Anything else is refused (bad path). Old flat files are not listed.
-- **Status:** 0 ok, 1 bad request, 2 bad path, 3 not found, 4 busy, 5 SD error, 6 aborted.
+- **Status:** 0 ok, 1 bad request, 2 bad path, 3 not found, 4 busy, 5 SD error, 6 aborted, 7 refused (CAL_TEMP, see reason), 8 out of range.
+- **Clear SD:** deletes the run folders (`m<digits>_*`) and old flat `*.csv` files in `/log`; `error.log`, `sync.csv` and `/config.json` stay. Sequence in the App: refused during a CO2 calibration; a running READ is aborted; queued rows and events are written first (if that fails, nothing is deleted); routine flushes and long-range plot loads wait; then one deletion after another, at most 40 ms per loop pass, so sampling, the panel and the link keep running (rows taken meanwhile stay in the RAM buffer). Each step opens `/log` afresh, so no directory is iterated while its entries are removed. At the end a new run starts (number one above the last, so numbers never repeat) and `error.log` gets `sd cleared over bluetooth: N files, M folders, X KB freed`. SD access follows the usual rules: only in the App loop, never during a panel refresh, the panel stays powered (GPIO23 untouched).
 - **CRC-32** (IEEE, as zlib) of the bytes `[offset, size)` sent by this READ; for offset 0 that is the file's CRC.
 - **Flow control:** at most 8 KB beyond the last ACK in flight; the page ACKs every 4 KB. Without an ACK for 15 s the READ is aborted. Notifications that find NimBLE out of buffers are retried.
 - **Resume:** READ from the number of bytes already stored. The size is fixed at the start of the READ. A file smaller than the stored copy (new card) is fetched again from 0 by the page.
@@ -188,7 +201,7 @@ Data is grouped in **measurement runs**, one per grow batch. Each run has its ow
 
 - **Folder name:** `m`, the run number with at least 3 digits, `_`, the start date in local time (`YYYY-MM-DD`), or `unsynced` if the clock had never been synced. A folder is never renamed; run 1000 is `m1000_...`. Any folder in `/log` matching `m<digits>_*` is a run; everything else (`error.log`, `sync.csv`, old flat files) is not.
 - **Day files:** named by the UTC date, same CSV format as below.
-- **`run.txt`:** plain text, one `key=value` per line. The first six lines are written when the run starts; later events are appended:
+- **`run.txt`:** plain text, one `key=value` per line. The first seven lines are written when the run starts; later events are appended:
 
   ```
   run=4
@@ -196,8 +209,10 @@ Data is grouped in **measurement runs**, one per grow batch. Each run has its ow
   clock=synced                            (unsynced: start_utc is on the unsynced clock)
   firmware=2026.11.03
   last_cal_utc=2026-10-28T08:00:00Z       (or never; calibration state at the start)
-  temp_offset_c=4.5                       (SCD41 offset at the start)
+  temp_offset_eco_c=4.5                   (SCD41 offset at the start, Eco and Ultra; before 2026.11.30: temp_offset_c)
+  temp_offset_fast_c=3.8                  (SCD41 offset at the start, Fast)
   calibration=2026-11-05T10:30:00Z,+12    appended per successful CO2 calibration (ppm correction)
+  temp_offset=2026-11-06T09:00:00Z,fast,3.8,4.2,reference   appended per offset change (mode, old, new, source)
   clock_synced=2026-11-03T11:00:00Z,+3600 appended at the first sync of a run with unsynced rows (correction s)
   recreated_utc=2026-11-20T08:00:00Z      appended if the folder was recreated on another card
   ```
@@ -294,6 +309,7 @@ lib/kfcore/src/   pure logic, no Arduino (unit tested)
   SampleRing        RAM ring of samples
   RunLog            run folder names and paths, run.txt
   BleProto          Bluetooth byte formats, CRC-32, flow-control window
+  TempCal           temperature offset per mode, calibration from a reference
   CsvFormat, TimeUtil, CalReminder, BatteryMonitor, Types
 src/
   App               tick loop, wiring

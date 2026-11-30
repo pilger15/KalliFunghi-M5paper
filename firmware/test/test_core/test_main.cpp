@@ -15,6 +15,7 @@
 #include "RunLog.h"
 #include "SampleRing.h"
 #include "TapClassifier.h"
+#include "TempCal.h"
 #include "TimeUtil.h"
 #include "UsbHeuristic.h"
 #include "config.h"
@@ -146,7 +147,7 @@ void test_run_day_index()
     TEST_ASSERT_EQUAL(3, runDayIndex(s2, 7200, n2, 3600));
 }
 
-/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
 void test_run_info_text()
 {
     RunInfo r;
@@ -154,11 +155,12 @@ void test_run_info_text()
     snprintf(r.dir, sizeof(r.dir), "m004_2026-11-03");
     r.start_utc = utcFromCivil(Civil{2026, 11, 3, 9, 12, 0});
     r.last_cal_utc = 0;
-    r.temp_offset = 4.5f;
+    r.temp_offset_eco = 4.5f;
+    r.temp_offset_fast = 3.8f;
     char buf[320];
     formatRunInfo(r, "2026.11.03", buf, sizeof(buf));
     TEST_ASSERT_EQUAL_STRING("run=4\nstart_utc=2026-11-03T09:12:00Z\nclock=synced\nfirmware=2026.11.03\n"
-                             "last_cal_utc=never\ntemp_offset_c=4.5\n", buf);
+                             "last_cal_utc=never\ntemp_offset_eco_c=4.5\ntemp_offset_fast_c=3.8\n", buf);
     snprintf(r.dir, sizeof(r.dir), "m001_unsynced");
     r.last_cal_utc = utcFromCivil(Civil{2026, 10, 28, 8, 0, 0});
     formatRunInfo(r, "x", buf, sizeof(buf));
@@ -739,12 +741,217 @@ void test_ble_live_time_status()
     si.utc_ms = 1792847107000LL;
     si.run_dir = "m004_2026-11-03";
     si.sd = "ok";
-    char buf[320];
+    si.toff_eco = 4.5f;
+    si.toff_fast = 3.8f;
+    si.toff_mode = SamplingMode::Fast;
+    si.cal_n = 36;
+    si.cal_mean = 22.13f;
+    char buf[640];
     size_t n = formatStatus(si, buf, sizeof(buf));
-    TEST_ASSERT_TRUE(n > 100 && n < 300);
+    TEST_ASSERT_TRUE(n > 100 && n < 500);
+    TEST_ASSERT_NOT_NULL(strstr(buf, "{\"proto\":2,"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"utc_ms\":1792847107000,"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"run_dir\":\"m004_2026-11-03\""));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"toff_eco\":4.50,\"toff_fast\":3.80,\"toff_mode\":\"fast\""));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"cal_n\":36,\"cal_mean\":22.13"));
     TEST_ASSERT_EQUAL('}', buf[n - 1]);
+
+    // Longest realistic values still fit the documented ~520 bytes.
+    si.utc_ms = -1;
+    si.last_sync = si.run_start = si.last_cal = INT64_MIN;
+    si.free_kb = 4000000000u;
+    si.run_dir = "m123456_unsynced_xxxxxx";
+    si.sd = "missing";
+    si.bat_mv = si.bat_pct = si.window_s = si.settle_s = si.cal_n = si.cal_span_s = -2000000000;
+    si.toff_eco = si.toff_fast = si.cal_mean = si.cal_spread = -1000.0f;
+    // Every number at its widest at once: must still fit the device's 640-byte buffer.
+    n = formatStatus(si, buf, sizeof(buf));
+    TEST_ASSERT_LESS_THAN_UINT32(600u, (uint32_t)n);
+    TEST_ASSERT_EQUAL('}', buf[n - 1]);
+}
+
+// ---- Protocol 2: offsets, calibration, Clear SD ----
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+void test_ble_v2_requests()
+{
+    using namespace bleproto;
+    Request r;
+    Status st;
+    uint8_t so[] = {kOpSetOffset, 2, 0x7E, 0x01};   // Fast, 382 = 3.82 degC
+    TEST_ASSERT_TRUE(parseRequest(so, 4, r, st));
+    TEST_ASSERT_EQUAL(kOpSetOffset, r.op);
+    TEST_ASSERT_EQUAL((int)SamplingMode::Fast, (int)r.mode);
+    TEST_ASSERT_EQUAL(382, r.value_c100);
+    TEST_ASSERT_FALSE(parseRequest(so, 3, r, st));
+    so[1] = 0;                                        // Ultra has no own offset
+    TEST_ASSERT_FALSE(parseRequest(so, 4, r, st));
+    TEST_ASSERT_EQUAL(kBadRequest, st);
+
+    uint8_t ct[] = {kOpCalTemp, 0x2E, 0xFB};          // -1234 = -12.34 degC
+    TEST_ASSERT_TRUE(parseRequest(ct, 3, r, st));
+    TEST_ASSERT_EQUAL(kOpCalTemp, r.op);
+    TEST_ASSERT_EQUAL(-1234, r.value_c100);
+    TEST_ASSERT_FALSE(parseRequest(ct, 2, r, st));
+
+    uint8_t cl[] = {kOpClearSd, 'C', 'L', 'E', 'A', 'R'};
+    TEST_ASSERT_TRUE(parseRequest(cl, 6, r, st));
+    TEST_ASSERT_EQUAL(kOpClearSd, r.op);
+    TEST_ASSERT_FALSE(parseRequest(cl, 5, r, st));
+    cl[5] = 'r';
+    TEST_ASSERT_FALSE(parseRequest(cl, 6, r, st));
+}
+
+/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+void test_ble_v2_answers()
+{
+    using namespace bleproto;
+    TEST_ASSERT_EQUAL(450, toC100(4.5f));
+    TEST_ASSERT_EQUAL(-125, toC100(-1.25f));
+    TEST_ASSERT_EQUAL(32767, toC100(1000.0f));
+
+    uint8_t o[kCalTempEndSize];
+    TEST_ASSERT_EQUAL(7u, encodeSetOffsetEnd(kOk, SamplingMode::Fast, 4.0f, 4.5f, o));
+    TEST_ASSERT_EQUAL(kOpSetOffsetEnd, o[0]);
+    TEST_ASSERT_EQUAL(kOk, o[1]);
+    TEST_ASSERT_EQUAL(2, o[2]);
+    TEST_ASSERT_EQUAL(400, (int16_t)(o[3] | (o[4] << 8)));
+    TEST_ASSERT_EQUAL(450, (int16_t)(o[5] | (o[6] << 8)));
+
+    TEST_ASSERT_EQUAL(13u, encodeCalTempEnd(kRefused, 3, SamplingMode::Eco, 4.5f, 4.5f, 23.41f, 0.42f, 6, o));
+    TEST_ASSERT_EQUAL(kOpCalTempEnd, o[0]);
+    TEST_ASSERT_EQUAL(kRefused, o[1]);
+    TEST_ASSERT_EQUAL(3, o[2]);
+    TEST_ASSERT_EQUAL(1, o[3]);
+    TEST_ASSERT_EQUAL(2341, (int16_t)(o[8] | (o[9] << 8)));
+    TEST_ASSERT_EQUAL(42, o[10] | (o[11] << 8));
+    TEST_ASSERT_EQUAL(6, o[12]);
+
+    TEST_ASSERT_EQUAL(3u, encodeClearProgress(513, o));
+    TEST_ASSERT_EQUAL(kOpClearProgress, o[0]);
+    TEST_ASSERT_EQUAL(513, o[1] | (o[2] << 8));
+    TEST_ASSERT_EQUAL(10u, encodeClearEnd(kOk, 300, 4, 70000, o));
+    TEST_ASSERT_EQUAL(kOpClearEnd, o[0]);
+    TEST_ASSERT_EQUAL(300, o[2] | (o[3] << 8));
+    TEST_ASSERT_EQUAL(4, o[4] | (o[5] << 8));
+    TEST_ASSERT_EQUAL_UINT32(70000u, getU32(o + 6));
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+void test_clearable_entries()
+{
+    TEST_ASSERT_TRUE(isClearableLogEntry("m004_2026-11-03", true));
+    TEST_ASSERT_TRUE(isClearableLogEntry("/log/m001_unsynced", true));
+    TEST_ASSERT_TRUE(isClearableLogEntry("2026-10-24.csv", false));
+    TEST_ASSERT_TRUE(isClearableLogEntry("unsynced.csv", false));
+    TEST_ASSERT_FALSE(isClearableLogEntry("sync.csv", false));
+    TEST_ASSERT_FALSE(isClearableLogEntry("/log/sync.csv", false));
+    TEST_ASSERT_FALSE(isClearableLogEntry("error.log", false));
+    TEST_ASSERT_FALSE(isClearableLogEntry("config.json", false));
+    TEST_ASSERT_FALSE(isClearableLogEntry("notes", true));
+    TEST_ASSERT_FALSE(isClearableLogEntry("m04_x", true));       // fewer than 3 digits
+    TEST_ASSERT_FALSE(isClearableLogEntry("m004_2026-11-03", false));
+    TEST_ASSERT_FALSE(isClearableLogEntry(".csv", false));
+}
+
+// ---- Temperature offset calibration ----
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+void test_tempcal_window()
+{
+    TempWindow w;
+    TEST_ASSERT_EQUAL(0, w.stats(1000).n);
+    // Eco: a reading every 30 s for 5 min; only the last 3 min count.
+    for (int i = 0; i <= 10; ++i) { w.add(100000u + i * 30000u, 20.0f + i * 0.01f); }
+    uint32_t now = 100000u + 10 * 30000u + 2000u;
+    TempWindow::Stats s = w.stats(now);
+    TEST_ASSERT_EQUAL(6, s.n);                         // ages 2..152 s; 182 s is out
+    TEST_ASSERT_EQUAL_UINT32(150000u, s.span_ms);
+    TEST_ASSERT_EQUAL_UINT32(2000u, s.age_ms);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 20.075f, s.mean);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.05f, s.spread);
+    w.clear();
+    TEST_ASSERT_EQUAL(0, w.stats(now).n);
+    // Fast: more readings than the ring holds keeps the newest.
+    for (int i = 0; i < 100; ++i) { w.add(i * 5000u, 21.0f); }
+    s = w.stats(99 * 5000u);
+    TEST_ASSERT_EQUAL(37, s.n);                        // 0..180 s
+    // millis() wrap
+    w.clear();
+    w.add(0xFFFFF000u, 22.0f);
+    w.add(0x00001000u, 22.2f);
+    s = w.stats(0x00002000u);
+    TEST_ASSERT_EQUAL(2, s.n);
+    TEST_ASSERT_EQUAL_UINT32(0x2000u, s.span_ms);
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+void test_settle_time()
+{
+    TEST_ASSERT_EQUAL_UINT32(kScdSettleMinMs, settleMsForOffset(0.0f));
+    TEST_ASSERT_EQUAL_UINT32(kScdSettleMinMs, settleMsForOffset(0.1f));
+    TEST_ASSERT_UINT32_WITHIN(1000, 146000, settleMsForOffset(0.7f));   // 75 s * ln 7
+    TEST_ASSERT_UINT32_WITHIN(1000, 277000, settleMsForOffset(4.0f));   // bench: within 0.1 at ~230 s
+    TEST_ASSERT_UINT32_WITHIN(1000, 345000, settleMsForOffset(10.0f));
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+void test_tempcal_evaluate()
+{
+    TempWindow::Stats s;
+    s.n = 30;
+    s.mean = 23.0f;
+    s.spread = 0.2f;
+    s.span_ms = 150000;
+    s.age_ms = 3000;
+    // Shows 23.0, thermometer 22.2: the offset grows by 0.8.
+    TempCalOutcome o = evaluateTempCal(s, SamplingMode::Fast, 3.8f, 22.2f, 600000, 0);
+    TEST_ASSERT_EQUAL((int)TempCalResult::Ok, (int)o.result);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 4.6f, o.new_offset);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 3.8f, o.old_offset);
+    // Reads low: the offset shrinks, rounded to 0.1.
+    o = evaluateTempCal(s, SamplingMode::Fast, 3.8f, 23.46f, 600000, 0);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 3.3f, o.new_offset);
+
+    o = evaluateTempCal(s, SamplingMode::Ultra, 3.8f, 22.2f, 600000, 0);
+    TEST_ASSERT_EQUAL((int)TempCalResult::WrongMode, (int)o.result);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 3.8f, o.new_offset);
+
+    TempCalOutcome u = evaluateTempCal(s, SamplingMode::Fast, 3.8f, 22.2f, 60000, 300000);
+    TEST_ASSERT_EQUAL((int)TempCalResult::NotWarm, (int)u.result);
+
+    TempWindow::Stats few = s;
+    few.n = 19;                                     // Fast needs 20
+    TEST_ASSERT_EQUAL((int)TempCalResult::NotEnoughData,
+                      (int)evaluateTempCal(few, SamplingMode::Fast, 3.8f, 22.2f, 600000, 0).result);
+    few.n = 5;                                      // Eco needs 5
+    TEST_ASSERT_EQUAL((int)TempCalResult::Ok, (int)evaluateTempCal(few, SamplingMode::Eco, 3.8f, 22.2f, 600000, 0).result);
+    few.span_ms = 100000;                           // window must cover 2 min
+    TEST_ASSERT_EQUAL((int)TempCalResult::NotEnoughData,
+                      (int)evaluateTempCal(few, SamplingMode::Eco, 3.8f, 22.2f, 600000, 0).result);
+    TempWindow::Stats old = s;
+    old.age_ms = 80000;                             // sensor stopped delivering
+    TEST_ASSERT_EQUAL((int)TempCalResult::NotEnoughData,
+                      (int)evaluateTempCal(old, SamplingMode::Fast, 3.8f, 22.2f, 600000, 0).result);
+
+    TempWindow::Stats wobbly = s;
+    wobbly.spread = 0.31f;
+    TEST_ASSERT_EQUAL((int)TempCalResult::Unstable,
+                      (int)evaluateTempCal(wobbly, SamplingMode::Fast, 3.8f, 22.2f, 600000, 0).result);
+
+    // The sensor can only subtract: a reference above reading + offset is out of range.
+    o = evaluateTempCal(s, SamplingMode::Eco, 0.5f, 24.0f, 600000, 0);
+    TEST_ASSERT_EQUAL((int)TempCalResult::OutOfRange, (int)o.result);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -0.5f, o.new_offset);
+    o = evaluateTempCal(s, SamplingMode::Eco, 9.5f, 22.0f, 600000, 0);
+    TEST_ASSERT_EQUAL((int)TempCalResult::OutOfRange, (int)o.result);
+    // Exactly the limits are fine.
+    o = evaluateTempCal(s, SamplingMode::Eco, 9.0f, 22.0f, 600000, 0);
+    TEST_ASSERT_EQUAL((int)TempCalResult::Ok, (int)o.result);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 10.0f, o.new_offset);
+    o = evaluateTempCal(s, SamplingMode::Eco, 1.0f, 24.0f, 600000, 0);
+    TEST_ASSERT_EQUAL((int)TempCalResult::Ok, (int)o.result);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, o.new_offset);
 }
 
 int runAll()
@@ -789,6 +996,12 @@ int runAll()
     RUN_TEST(test_ble_chunks_and_window);
     RUN_TEST(test_ble_list_packer);
     RUN_TEST(test_ble_live_time_status);
+    RUN_TEST(test_ble_v2_requests);
+    RUN_TEST(test_ble_v2_answers);
+    RUN_TEST(test_clearable_entries);
+    RUN_TEST(test_tempcal_window);
+    RUN_TEST(test_tempcal_evaluate);
+    RUN_TEST(test_settle_time);
     return UNITY_END();
 }
 

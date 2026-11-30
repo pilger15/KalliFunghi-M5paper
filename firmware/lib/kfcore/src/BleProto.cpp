@@ -1,4 +1,4 @@
-/* Created by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
 #include "BleProto.h"
 
 #include <stdio.h>
@@ -41,7 +41,7 @@ bool validPath(const char* rel)
     return parseRunNumber(dir) >= 0;
 }
 
-/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
 bool parseRequest(const uint8_t* p, size_t n, Request& out, Status& status)
 {
     status = kBadRequest;
@@ -67,6 +67,19 @@ bool parseRequest(const uint8_t* p, size_t n, Request& out, Status& status)
         if (strlen(out.path) != plen || !validPath(out.path)) { status = kBadPath; return false; }
         break;
     }
+    case kOpSetOffset:
+        if (n != 4) { return false; }
+        if (p[1] != (uint8_t)SamplingMode::Eco && p[1] != (uint8_t)SamplingMode::Fast) { return false; }
+        out.mode = (SamplingMode)p[1];
+        out.value_c100 = (int16_t)(p[2] | (p[3] << 8));
+        break;
+    case kOpCalTemp:
+        if (n != 3) { return false; }
+        out.value_c100 = (int16_t)(p[1] | (p[2] << 8));
+        break;
+    case kOpClearSd:
+        if (n != strlen(kClearMagic) + 1 || memcmp(p + 1, kClearMagic, n - 1) != 0) { return false; }
+        break;
     default:
         return false;
     }
@@ -125,6 +138,62 @@ size_t encodeError(Status st, uint8_t* out)
     out[0] = kOpError;
     out[1] = st;
     return 2;
+}
+
+/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+int16_t toC100(float c)
+{
+    float v = c * 100.0f;
+    v += (v >= 0.0f) ? 0.5f : -0.5f;
+    if (v > 32767.0f) { return 32767; }
+    if (v < -32768.0f) { return -32768; }
+    return (int16_t)v;
+}
+
+/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+size_t encodeSetOffsetEnd(Status st, SamplingMode mode, float old_c, float new_c, uint8_t* out)
+{
+    out[0] = kOpSetOffsetEnd;
+    out[1] = st;
+    out[2] = (uint8_t)mode;
+    putU16(out + 3, (uint16_t)toC100(old_c));
+    putU16(out + 5, (uint16_t)toC100(new_c));
+    return kSetOffsetEndSize;
+}
+
+/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+size_t encodeCalTempEnd(Status st, uint8_t reason, SamplingMode mode, float old_c, float new_c, float mean_c,
+                        float spread_c, int n, uint8_t* out)
+{
+    out[0] = kOpCalTempEnd;
+    out[1] = st;
+    out[2] = reason;
+    out[3] = (uint8_t)mode;
+    putU16(out + 4, (uint16_t)toC100(old_c));
+    putU16(out + 6, (uint16_t)toC100(new_c));
+    putU16(out + 8, (uint16_t)toC100(mean_c));
+    putU16(out + 10, (uint16_t)toC100(spread_c));
+    out[12] = (uint8_t)(n < 0 ? 0 : n > 255 ? 255 : n);
+    return kCalTempEndSize;
+}
+
+/* Created by Claude Opus 5.5 | Review priority: Low | Reviewed by: None */
+size_t encodeClearProgress(uint16_t deleted, uint8_t* out)
+{
+    out[0] = kOpClearProgress;
+    putU16(out + 1, deleted);
+    return kClearProgressSize;
+}
+
+/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+size_t encodeClearEnd(Status st, uint16_t files, uint16_t dirs, uint32_t freed_kb, uint8_t* out)
+{
+    out[0] = kOpClearEnd;
+    out[1] = st;
+    putU16(out + 2, files);
+    putU16(out + 4, dirs);
+    putU32(out + 6, freed_kb);
+    return kClearEndSize;
 }
 
 /* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
@@ -225,17 +294,20 @@ void ReadWindow::ack(uint32_t offset)
     if (offset > acked_) { acked_ = offset; }
 }
 
-/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
 size_t formatStatus(const StatusInfo& s, char* buf, size_t len)
 {
     int n = snprintf(buf, len,
-                     "{\"fw\":\"%s\",\"utc_ms\":%lld,\"clock_valid\":%d,\"last_sync\":%lld,\"bat_pct\":%d,"
+                     "{\"proto\":%d,\"fw\":\"%s\",\"utc_ms\":%lld,\"clock_valid\":%d,\"last_sync\":%lld,\"bat_pct\":%d,"
                      "\"bat_mv\":%d,\"usb\":%d,\"mode\":\"%s\",\"eff_mode\":\"%s\",\"sd\":\"%s\",\"free_kb\":%lu,"
                      "\"run_no\":%d,\"run_dir\":\"%s\",\"run_start\":%lld,\"last_cal\":%lld,\"window_s\":%d,"
-                     "\"live_fast\":%d}",
-                     s.fw, (long long)s.utc_ms, (int)s.clock_valid, (long long)s.last_sync, s.bat_pct, s.bat_mv,
-                     (int)s.usb, modeName(s.mode), modeName(s.eff_mode), s.sd, (unsigned long)s.free_kb, s.run_no,
-                     s.run_dir, (long long)s.run_start, (long long)s.last_cal, s.window_s, (int)s.live_fast);
+                     "\"live_fast\":%d,\"toff_eco\":%.2f,\"toff_fast\":%.2f,\"toff_mode\":\"%s\",\"settle_s\":%d,"
+                     "\"cal_n\":%d,\"cal_mean\":%.2f,\"cal_spread\":%.2f,\"cal_span_s\":%d,\"clearing\":%d}",
+                     kProtoVersion, s.fw, (long long)s.utc_ms, (int)s.clock_valid, (long long)s.last_sync, s.bat_pct,
+                     s.bat_mv, (int)s.usb, modeName(s.mode), modeName(s.eff_mode), s.sd, (unsigned long)s.free_kb,
+                     s.run_no, s.run_dir, (long long)s.run_start, (long long)s.last_cal, s.window_s, (int)s.live_fast,
+                     (double)s.toff_eco, (double)s.toff_fast, modeName(s.toff_mode), s.settle_s, s.cal_n,
+                     (double)s.cal_mean, (double)s.cal_spread, s.cal_span_s, (int)s.clearing);
     if (n < 0) { return 0; }
     return ((size_t)n < len) ? (size_t)n : len - 1;
 }

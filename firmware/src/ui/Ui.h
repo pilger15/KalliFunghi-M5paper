@@ -50,17 +50,21 @@ struct UiModel {
     char ble_note[48] = "";          // last result, e.g. "Time set, corrected +3 s"
 
     bool auto_sync = true;
-    float temp_offset = 0.0f;
+    float temp_offset = 0.0f;        // the offset in use now
+    bool temp_offset_fast = false;   // it is the Fast one (else Eco)
     int64_t last_cal_utc = 0;        // 0 = never calibrated
     int run_no = 0;                  // 0 = no run yet
     int64_t run_start_utc = 0;
 
     bool sensor_ok[kFieldCount] = {false, false, false, false};
+    int scd_settle_min = 0;          // SCD41 readings discarded after a restart: minutes left (rounded up),
+                                     // 0 = not settling. CO2, temp, RH show "settling N min".
     const ColumnBins* bins[kFieldCount] = {nullptr, nullptr, nullptr, nullptr};
     bool has_current[kFieldCount] = {false, false, false, false};
     float current[kFieldCount] = {0, 0, 0, 0};
     int max_gap_cols = 1;            // connect points closer than this (columns)
     uint32_t data_version = 0;       // bumps when the bins change
+    bool heartbeat = false;          // USB heartbeat dot filled; not in signature() (patched alone)
 };
 
 class Ui {
@@ -73,12 +77,20 @@ public:
     static Rect graphRect(const Rect& tile);
     static UiShape shape(const UiModel& m);
 
+    /* Created by Claude Opus 5.5 | Review priority: Low | Reviewed by: None */
+    // USB heartbeat dot next to the plug mark, as placed by the last draw(); w = 0 when
+    // the plug mark is not shown. drawHeartbeat() redraws only the dot (for a patch).
+    Rect heartbeatRect() const { return heartbeat_; }
+    void drawHeartbeat(bool on);
+
 private:
     void drawSidebar(const UiModel& m);
     void drawPlot(const UiModel& m, int field, const Rect& r, bool large);
     void drawSettings(const UiModel& m);
     void drawBox(const UiModel& m);
     void drawButton(const Rect& r, const char* label, bool selected, bool enabled = true);
+
+    Rect heartbeat_{0, 0, 0, 0};
 };
 
 } // namespace kf

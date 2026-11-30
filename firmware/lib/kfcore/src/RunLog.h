@@ -1,4 +1,4 @@
-/* Created by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
 // Measurement runs: one folder per grow batch on the SD card.
 //
 //   /log/error.log, /log/sync.csv      global
@@ -28,7 +28,8 @@ struct RunInfo {
     char dir[kRunDirMax] = "";    // folder name inside /log
     int64_t start_utc = 0;
     int64_t last_cal_utc = 0;     // at run start, 0 = never calibrated
-    float temp_offset = 0.0f;     // at run start
+    float temp_offset_eco = 0.0f;   // at run start (Eco and Ultra)
+    float temp_offset_fast = 0.0f;  // at run start
 };
 
 // "m004_2026-11-03" from the run number and the local start date, or "m004_unsynced"
@@ -41,6 +42,10 @@ void runDayLogPath(const char* dir, int64_t utc, char* buf, size_t len);
 // Run number of a folder name like "m004_2026-11-03" (a leading path is ignored).
 // -1 if the name is not a run folder.
 int parseRunNumber(const char* name);
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+// Entries directly in /log that "Clear SD" deletes: run folders, and the flat *.csv files
+// of firmware before 2026.11.03. error.log, sync.csv and anything else stay.
+bool isClearableLogEntry(const char* name, bool is_dir);
 // Number of a new run: one above both the stored run and the highest run on the card,
 // so a swapped card never gets a second folder with the same number.
 inline int nextRunNumber(int stored_run, int max_on_card)
@@ -50,8 +55,10 @@ inline int nextRunNumber(int stored_run, int max_on_card)
 // Day of the run, 1 on the start date, counted in local calendar days. The offsets are
 // the local time offsets (s) at start and now, so a DST change does not shift the day.
 int runDayIndex(int64_t start_utc, int64_t start_offset_s, int64_t now_utc, int64_t now_offset_s);
-// Body of run.txt: run, start_utc, clock, firmware, last_cal_utc, temp_offset_c, one
-// key=value per line. Later events (calibration=, clock_synced=) are appended lines.
+/* Edited by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+// Body of run.txt: run, start_utc, clock, firmware, last_cal_utc, temp_offset_eco_c,
+// temp_offset_fast_c, one key=value per line. Later events (calibration=, clock_synced=,
+// temp_offset=) are appended lines.
 size_t formatRunInfo(const RunInfo& info, const char* firmware, char* buf, size_t len);
 
 } // namespace kf

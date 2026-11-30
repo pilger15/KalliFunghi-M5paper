@@ -1,4 +1,4 @@
-/* Created by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
 #include "RunLog.h"
 
 #include <stdio.h>
@@ -49,6 +49,17 @@ int parseRunNumber(const char* name)
     return n;
 }
 
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+bool isClearableLogEntry(const char* name, bool is_dir)
+{
+    const char* slash = strrchr(name, '/');
+    const char* p = slash ? slash + 1 : name;
+    if (is_dir) { return parseRunNumber(p) >= 0; }
+    if (strcmp(p, "sync.csv") == 0 || strcmp(p, "error.log") == 0) { return false; }
+    size_t n = strlen(p);
+    return n > 4 && p[0] != '.' && strcmp(p + n - 4, ".csv") == 0;
+}
+
 /* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
 int runDayIndex(int64_t start_utc, int64_t start_offset_s, int64_t now_utc, int64_t now_offset_s)
 {
@@ -56,7 +67,7 @@ int runDayIndex(int64_t start_utc, int64_t start_offset_s, int64_t now_utc, int6
     return d < 1 ? 1 : (int)d;
 }
 
-/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
 size_t formatRunInfo(const RunInfo& info, const char* firmware, char* buf, size_t len)
 {
     char start[24];
@@ -65,8 +76,10 @@ size_t formatRunInfo(const RunInfo& info, const char* firmware, char* buf, size_
     if (info.last_cal_utc != 0) { formatIsoUtc(info.last_cal_utc, cal, sizeof(cal)); }
     bool unsynced = strstr(info.dir, "unsynced") != nullptr;
     int n = snprintf(buf, len,
-                     "run=%d\nstart_utc=%s\nclock=%s\nfirmware=%s\nlast_cal_utc=%s\ntemp_offset_c=%.1f\n",
-                     info.run, start, unsynced ? "unsynced" : "synced", firmware, cal, (double)info.temp_offset);
+                     "run=%d\nstart_utc=%s\nclock=%s\nfirmware=%s\nlast_cal_utc=%s\ntemp_offset_eco_c=%.1f\n"
+                     "temp_offset_fast_c=%.1f\n",
+                     info.run, start, unsynced ? "unsynced" : "synced", firmware, cal,
+                     (double)info.temp_offset_eco, (double)info.temp_offset_fast);
     if (n < 0) { return 0; }
     return ((size_t)n < len) ? (size_t)n : len - 1;
 }

@@ -152,6 +152,7 @@ uint32_t Ui::signature(const UiModel& m)
     fnv(h, m.ble_note, strlen(m.ble_note));
     mix(h, m.auto_sync);
     mix(h, m.temp_offset);
+    mix(h, m.temp_offset_fast);
     mix(h, m.last_cal_utc);
     int64_t cal_days = calAgeDays(m);
     mix(h, cal_days);
@@ -159,6 +160,7 @@ uint32_t Ui::signature(const UiModel& m)
     mix(h, m.run_start_utc);
     int run_day = runDay(m);
     mix(h, run_day);
+    mix(h, m.scd_settle_min);
     for (int f = 0; f < kFieldCount; ++f) {
         mix(h, m.sensor_ok[f]);
         mix(h, m.has_current[f]);
@@ -270,7 +272,12 @@ void Ui::drawSidebar(const UiModel& m)
         d.fillRect(cx - 8, y, 4, 6, kBlack);
         d.fillRect(cx + 4, y, 4, 6, kBlack);
         d.fillRect(cx - 2, y + 20, 4, 6, kBlack);
+        // Heartbeat dot right of the plug: toggles with every sample (Display::patch).
+        heartbeat_ = Rect{cx + 20, y + 6, 14, 14};
+        drawHeartbeat(m.heartbeat);
         y += 34;
+    } else {
+        heartbeat_ = Rect{0, 0, 0, 0};
     }
     if (m.sd_problem) {
         text("! SD", cx, y, &fonts::FreeSansBold12pt7b, textdatum_t::top_center);
@@ -285,7 +292,21 @@ void Ui::drawSidebar(const UiModel& m)
     drawButton(layout::settingsButton(), "Settings", m.view == View::Settings);
 }
 
-/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+/* Created by Claude Opus 5.5 | Review priority: Low | Reviewed by: None */
+// Filled dot or empty ring inside heartbeat_ (white background first: also used alone).
+void Ui::drawHeartbeat(bool on)
+{
+    if (heartbeat_.w == 0) { return; }
+    auto& d = M5.Display;
+    int r = heartbeat_.w / 2;
+    int x = heartbeat_.x + r;
+    int y = heartbeat_.y + r;
+    d.fillRect(heartbeat_.x, heartbeat_.y, heartbeat_.w, heartbeat_.h, kWhite);
+    if (on) { d.fillCircle(x, y, r - 1, kBlack); }
+    else { d.drawCircle(x, y, r - 1, kBlack); }
+}
+
+/* Edited by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
 void Ui::drawPlot(const UiModel& m, int field, const Rect& r, bool large)
 {
     auto& d = M5.Display;
@@ -297,6 +318,12 @@ void Ui::drawPlot(const UiModel& m, int field, const Rect& r, bool large)
 
     if (!m.sensor_ok[field]) {
         text("no sensor", r.x + r.w - 14, r.y + 8, &fonts::FreeSansBold18pt7b, textdatum_t::top_right);
+    } else if (m.scd_settle_min > 0 && field != (int)PlotField::Lux) {
+        // Readings after an SCD41 restart are discarded (offset blending in): no stale value.
+        if (m.scd_settle_min > 1) { snprintf(buf, sizeof(buf), "settling %d min", m.scd_settle_min); }
+        else { snprintf(buf, sizeof(buf), "settling <1 min"); }
+        // 12 pt: "settling 5 min" next to the title still fits a home tile (~400 px).
+        text(buf, r.x + r.w - 14, r.y + 12, &fonts::FreeSansBold12pt7b, textdatum_t::top_right);
     } else if (m.has_current[field]) {
         formatValue(field, m.current[field], buf, sizeof(buf));
         text(buf, r.x + r.w - 14, r.y + 6, &fonts::FreeSansBold24pt7b, textdatum_t::top_right);
@@ -399,7 +426,13 @@ void Ui::drawSettings(const UiModel& m)
         drawButton(layout::autoSyncButton(), m.auto_sync ? "On" : "Off", m.auto_sync);
     }
 
+    // One offset per mode: -/+ change the one in use now (Eco also serves Ultra).
     label(3, "Temp offset");
+    {
+        Rect r = layout::settingsRow(3);
+        text(m.temp_offset_fast ? "for Fast (in use)" : "for Eco (in use)", r.x, r.y + r.h - 4,
+             &fonts::FreeSans9pt7b, textdatum_t::bottom_left);
+    }
     drawButton(layout::offsetMinusButton(), "-", false);
     Rect v = layout::offsetValue();
     snprintf(buf, sizeof(buf), "%.1f degC", m.temp_offset);

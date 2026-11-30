@@ -63,6 +63,15 @@ constexpr uint32_t kScdSingleShotMs = 5000;
 constexpr uint32_t kScdDataReadyRetryMs = 1000;
 constexpr uint32_t kScdDataReadyMaxWaitMs = 5000;
 constexpr int kScdMissedIntervalsReinit = 3;
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+// Discard time after every SCD41 restart (mode change, offset change, reinit, FRC): the
+// sensor starts without its offset and blends it in with a ~1 min time constant
+// (TempCal settleMsForOffset, measured with bench/scd41_settle, README "Temperature offset").
+constexpr uint32_t kScdSettleTauMs = 75UL * 1000;   // measured 55-65 s, with margin
+constexpr float kScdSettleTargetC = 0.1f;           // remaining excess accepted
+constexpr uint32_t kScdSettleMinMs = 20UL * 1000;   // always drop the first reading(s)
+// Calibration from a reference needs the mode to have run this long (0 = no check).
+constexpr uint32_t kTempCalMinRunMs = 0;
 constexpr uint32_t kScdFrcWarmupMs = 3UL * 60 * 1000;   // FRC precondition
 constexpr uint16_t kFrcTargetPpm = 420;
 // Pressure compensation for the CO2 reading (sensor default 0 m = sea level).
@@ -146,6 +155,6 @@ constexpr int64_t kCalSnoozeS = 24LL * 3600;
 // ---- Settings limits ----
 constexpr float kTempOffsetMin = 0.0f;
 constexpr float kTempOffsetMax = 10.0f;
-constexpr float kTempOffsetStep = 0.5f;
+constexpr float kTempOffsetStep = 0.5f;   // device -/+; the app sets 0.1 steps
 
 } // namespace kf

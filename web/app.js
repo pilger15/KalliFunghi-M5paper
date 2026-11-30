@@ -1,5 +1,6 @@
-/* Created by Claude Opus 5.5 | Owner: Julian Martus | Review priority: Medium | Reviewed by: None */
-// KalliFunghi Sync page: status, time sync, file list and downloads, charts, live view.
+/* Edited by Claude Opus 5.5 | Owner: Julian Martus | Review priority: Medium | Reviewed by: None */
+// KalliFunghi Sync page: status, time sync, file list and downloads, charts, live view,
+// temperature offsets and Clear SD (protocol 2).
 'use strict';
 
 const IDLE_DISCONNECT_MS = 10 * 60 * 1000;
@@ -61,7 +62,7 @@ function esc(s) {
 
 // ---- Status ----
 
-/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
 function renderStatus() {
   const el = $('status');
   if (!status) { el.innerHTML = ''; return; }
@@ -80,9 +81,143 @@ function renderStatus() {
     ['SD card', `<span class="${s.sd === 'ok' ? 'ok' : 'bad'}">${esc(s.sd)}</span>` +
       (s.sd === 'ok' ? `, ${fmtSize(s.free_kb * 1024)} free` : '')],
     ['Sampling', `${esc(s.eff_mode)}${s.eff_mode !== s.mode ? ` (setting ${esc(s.mode)})` : ''}`],
-    ['Firmware', esc(s.fw)],
   ];
+  if (s.proto >= 2) {
+    const inUse = s.toff_mode === 'fast' ? 'Fast' : 'Eco';
+    items.push(['Temp offset', `Eco ${s.toff_eco.toFixed(1)} °C · Fast ${s.toff_fast.toFixed(1)} °C ` +
+      `<span class="muted">(${inUse} in use)</span>`]);
+  }
+  items.push(['Firmware', esc(s.fw)]);
   el.innerHTML = items.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+  renderOffsets();
+}
+
+// ---- Temperature offset (protocol 2) ----
+
+// After a restart the sensor reports without its offset and blends it in with a ~1 min
+// time constant; the device discards readings until that is done (firmware
+// settleMsForOffset: 75 s * ln(offset / 0.1 degC), at least 20 s).
+function settleText(offset) {
+  const s = offset > 0.1 ? Math.max(20, 75 * Math.log(offset / 0.1)) : 20;
+  return s < 90 ? `about ${Math.round(s / 10) * 10} s` : `about ${Math.round(s / 30) / 2} min`;
+}
+
+/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+// Fields keep what the user is typing; they follow the device otherwise.
+function renderOffsets() {
+  const sec = $('offsets');
+  const s = status;
+  const v2 = !!(s && s.proto >= 2 && dev.connected);
+  sec.hidden = !v2;
+  $('sd-clear').hidden = !v2;
+  if (!v2) return;
+  for (const [id, val] of [['off-eco', s.toff_eco], ['off-fast', s.toff_fast]]) {
+    const f = $(id);
+    if (document.activeElement !== f && !f.dataset.dirty) f.value = val.toFixed(1);
+  }
+  const inUse = s.toff_mode === 'fast' ? 'Fast' : 'Eco';
+  const cur = s.toff_mode === 'fast' ? s.toff_fast : s.toff_eco;
+  $('off-hint').textContent = `In use now: ${inUse}. After a change, the readings pause for ${settleText(cur)} ` +
+    '(longer for larger offsets) while the sensor applies it' +
+    (s.settle_s > 0 ? ` (sensor settling, ${s.settle_s} s left).` : '.');
+  let w;
+  if (s.eff_mode === 'ultra') {
+    w = 'Ultra mode: calibration needs Eco or Fast.';
+  } else if (!s.cal_n) {
+    w = 'No readings since the last sensor restart yet.';
+  } else {
+    const stable = s.cal_spread <= 0.3;
+    const enough = s.cal_span_s >= 120 && s.cal_n >= (s.eff_mode === 'fast' ? 20 : 5);
+    w = `Last 3 min (${inUse}): ${s.cal_n} readings over ${s.cal_span_s} s, mean ${s.cal_mean.toFixed(2)} °C, ` +
+      `spread ${s.cal_spread.toFixed(2)} °C — ` +
+      (!enough ? 'not enough yet, wait.' : stable ? '<span class="ok">stable, ready</span>' : '<span class="warn">not stable</span>');
+  }
+  $('cal-window').innerHTML = w;
+}
+
+/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+async function saveOffset(mode) {
+  const f = $('off-' + mode);
+  const c = Math.round(Number(f.value) * 10) / 10;
+  if (f.value === '' || !isFinite(c) || c < 0 || c > 10) { log('Offset must be between 0 and 10 °C.', 'bad'); return; }
+  try {
+    const r = await dev.setOffset(mode, c);
+    delete f.dataset.dirty;
+    log(`${mode === 'fast' ? 'Fast' : 'Eco'} offset ${r.old.toFixed(1)} → ${r.new.toFixed(1)} °C. Shows in the readings after ${settleText(r.new)}.`, 'ok');
+    await refreshStatus();
+  } catch (e) {
+    log('Offset not set: ' + e.message, 'bad');
+  }
+}
+
+/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+async function calibrateFromReference() {
+  const f = $('ref-temp');
+  const ref = Number(f.value);
+  if (f.value === '' || !isFinite(ref) || ref < -20 || ref > 60) { log('Type the thermometer reading in °C.', 'bad'); return; }
+  const out = $('cal-result');
+  try {
+    const r = await dev.calibrateTemp(ref);
+    const m = r.mode === 'fast' ? 'Fast' : 'Eco';
+    if (r.ok) {
+      out.innerHTML = `<span class="ok">${m} offset ${r.old.toFixed(1)} → ${r.new.toFixed(1)} °C</span> ` +
+        `(device mean ${r.mean.toFixed(2)} °C over ${r.n} readings, thermometer ${ref.toFixed(1)} °C). Shows after ${settleText(r.new)}.`;
+      log(`Calibrated: ${m} offset ${r.old.toFixed(1)} → ${r.new.toFixed(1)} °C.`, 'ok');
+    } else {
+      out.innerHTML = `<span class="bad">Not changed: ${esc(r.reason)}.</span> ` +
+        (r.n ? `Device mean ${r.mean.toFixed(2)} °C, spread ${r.spread.toFixed(2)} °C, ${r.n} readings. ` : '') +
+        `${m} offset stays ${r.old.toFixed(1)} °C.`;
+    }
+    await refreshStatus();
+  } catch (e) {
+    out.innerHTML = `<span class="bad">${esc(e.message)}</span>`;
+  }
+}
+
+// ---- Clear SD (protocol 2) ----
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+// Files on the card that this browser does not hold completely.
+function notDownloaded() {
+  if (!deviceFiles) return [];
+  return deviceFiles.filter((f) => runOf(f.path) && (!cache.get(f.path) || cache.get(f.path).bytes.length < f.size));
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+async function openClearSd() {
+  await withBusy(refreshList);
+  const missing = notDownloaded();
+  const bytes = missing.reduce((a, f) => a + f.size - (cache.get(f.path) ? cache.get(f.path).bytes.length : 0), 0);
+  $('sd-unsaved').hidden = !missing.length;
+  $('sd-unsaved-get').hidden = !missing.length;
+  $('sd-unsaved').textContent = missing.length
+    ? `${missing.length} file${missing.length > 1 ? 's' : ''} (${fmtSize(bytes)}) on the card ${missing.length > 1 ? 'are' : 'is'} not downloaded into this browser and would be lost.`
+    : '';
+  $('sd-word').value = '';
+  $('sd-go').disabled = true;
+  $('sd-confirm').hidden = false;
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+async function runClearSd() {
+  if ($('sd-word').value.trim().toLowerCase() !== 'delete') return;
+  $('sd-confirm').hidden = true;
+  await withBusy(async () => {
+    const prog = $('progress');
+    prog.hidden = false;
+    prog.removeAttribute('value');   // indeterminate
+    log('Deleting the measurements on the SD card ...');
+    try {
+      const r = await dev.clearSd((n) => log(`Deleting ... ${n} files and folders so far`));
+      log(`SD card cleared: ${r.files} files, ${r.dirs} folders, ${fmtSize(r.freedKb * 1024)} freed. The device started a new measurement.`, 'ok');
+    } catch (e) {
+      const r = e.result;
+      log('SD clear failed: ' + e.message + (r ? ` after ${r.files} files, ${r.dirs} folders` : ''), 'bad');
+    }
+    await refreshStatus();
+    await refreshList();
+    if (status && status.run_dir) chartRun = status.run_dir;
+  });
 }
 
 /* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
@@ -98,7 +233,7 @@ async function refreshStatus() {
 
 // ---- Connection ----
 
-/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
 function setConnected(on) {
   $('connect').disabled = on || !KfDevice.supported();
   $('disconnect').disabled = !on;
@@ -106,12 +241,15 @@ function setConnected(on) {
   $('fast').disabled = !on;
   $('refresh').disabled = !on;
   $('all').disabled = !on;
+  $('sd-clear').disabled = !on;
   $('hint').hidden = on;
   if (!on) {
     deviceFiles = null;
     $('fast').checked = false;
+    $('sd-confirm').hidden = true;
   }
   renderFiles();
+  renderOffsets();
 }
 
 /* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
@@ -551,6 +689,15 @@ function exportRun() {
 
 // ---- Wiring ----
 
+/* Created by Claude Opus 5.5 | Review priority: Low | Reviewed by: None */
+function showHelp(on) {
+  $('help').hidden = !on;
+  $('help-toggle').setAttribute('aria-expanded', String(on));
+  $('help-toggle').classList.toggle('on', on);
+  if (on) $('help').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+$('help-toggle').addEventListener('click', () => showHelp($('help').hidden));
+$('help-close').addEventListener('click', () => showHelp(false));
 $('connect').addEventListener('click', connect);
 $('disconnect').addEventListener('click', () => dev.disconnect(true));
 $('sync').addEventListener('click', async () => {
@@ -567,6 +714,19 @@ $('sync').addEventListener('click', async () => {
 });
 $('fast').addEventListener('change', (e) => dev.control(CTL.fast, e.target.checked).catch((err) => log(err.message, 'bad')));
 $('refresh').addEventListener('click', () => withBusy(refreshList));
+for (const m of ['eco', 'fast']) {
+  $('off-' + m).addEventListener('input', (e) => { e.target.dataset.dirty = '1'; });
+  $(`off-${m}-save`).addEventListener('click', () => saveOffset(m));
+}
+$('ref-cal').addEventListener('click', calibrateFromReference);
+$('sd-clear').addEventListener('click', openClearSd);
+$('sd-cancel').addEventListener('click', () => { $('sd-confirm').hidden = true; });
+$('sd-word').addEventListener('input', (e) => { $('sd-go').disabled = e.target.value.trim().toLowerCase() !== 'delete'; });
+$('sd-go').addEventListener('click', runClearSd);
+$('sd-unsaved-get').addEventListener('click', async () => {
+  await downloadAllNew();
+  if (!$('sd-confirm').hidden) await openClearSd();
+});
 $('all').addEventListener('click', downloadAllNew);
 $('run').addEventListener('change', (e) => selectRun(e.target.value));
 $('export').addEventListener('click', exportRun);

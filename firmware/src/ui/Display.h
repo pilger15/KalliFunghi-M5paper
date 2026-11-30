@@ -31,6 +31,13 @@ public:
     void endFrame();
     // After a frame: deep=true puts the controller to sleep, otherwise standby.
     void rest(bool deep);
+    /* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+    // Small fast update (DU) of what the caller drew between beginPatch() and endPatch(),
+    // e.g. the USB heartbeat dot. Not counted as a partial (no forced full refresh every
+    // 10 dots). Only from Standby or Awake: beginPatch() returns false while the panel
+    // sleeps (its next frame must be a full one), and then nothing may be drawn.
+    bool beginPatch();
+    void endPatch();
     // Alternates full black and full white with GC16 to clear ghosting and image
     // retention (M5GFX does not expose the IT8951 INIT waveform). ~1 s per cycle.
     void clean(int cycles);

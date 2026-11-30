@@ -1,10 +1,11 @@
-/* Created by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
 // SCD41 driver wrapper.
 //
 // Command rules (datasheet, SensirionI2cScd4x.h):
 //  - ASC and temperature offset are accepted only in idle: stop first.
 //  - stop_periodic_measurement needs 500 ms (the library waits inside).
-//  - The first reading after a mode change is discarded.
+//  - After every start, readings are discarded for kScdSettleEcoMs / kScdSettleFastMs
+//    (measured, they read off at first); in Ultra the first shot.
 //  - FRC needs >= 3 min of operation in the mode used afterwards, then stop, then FRC.
 //  - Single shot (0x219D) takes 5 s; issued here without the library's blocking wait.
 //
@@ -34,11 +35,19 @@ public:
     // True after begin() wrote ASC=0 to the EEPROM (caller stores it in NVS).
     bool ascPersistedNow() const { return asc_persisted_now_; }
 
-    // Stop, then start the mode (Ultra: stays idle, shots are triggered).
-    void setMode(SamplingMode m, uint32_t now);
+    /* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+    // Stop, write the mode's temperature offset, then start the mode (Ultra: stays idle,
+    // shots are triggered).
+    void setMode(SamplingMode m, float offset, uint32_t now);
     SamplingMode mode() const { return mode_; }
     // Changes the temperature offset (stop, set, restart).
     void setTemperatureOffset(float offset, uint32_t now);
+    float temperatureOffset() const { return temp_offset_; }
+    // ms left of the discard time after the last restart (0 = readings are used).
+    uint32_t settleLeftMs(uint32_t now) const;
+    // Counts every restart (mode, offset, reinit, FRC); a change tells the caller that
+    // readings from before belong to another sensor state.
+    uint32_t restarts() const { return restarts_; }
 
     // Periodic modes: true and fills r when a new, non-discarded reading is ready.
     // Sets error() on I2C failure.
@@ -67,7 +76,9 @@ private:
     SamplingMode mode_ = SamplingMode::Eco;
     bool present_ = false;
     bool error_ = false;
-    bool discard_next_ = true;
+    bool discard_next_ = true;        // Ultra: the first shot after a restart
+    uint32_t discard_ms_ = 0;         // periodic modes: discard time from started_ms_
+    uint32_t restarts_ = 0;
     bool asc_persisted_now_ = false;
     uint32_t started_ms_ = 0;
 };

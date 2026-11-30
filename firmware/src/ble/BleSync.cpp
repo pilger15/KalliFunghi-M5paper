@@ -1,4 +1,4 @@
-/* Created by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
 #include "BleSync.h"
 
 #include <Arduino.h>
@@ -82,7 +82,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
     void onMTUChange(uint16_t mtu, NimBLEConnInfo&) override { g_mtu = mtu; }
 };
 
-/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
 class StatusCallbacks : public NimBLECharacteristicCallbacks {
     // Called at offset 0 of a (long) read only, so all parts come from one snapshot.
     void onRead(NimBLECharacteristic* c, NimBLEConnInfo&) override
@@ -100,7 +100,7 @@ class StatusCallbacks : public NimBLECharacteristicCallbacks {
         portEXIT_CRITICAL(&g_mux);
         s.run_dir = run_dir;
         s.utc_ms = utc * 1000 + (int64_t)(millis() - ms);
-        char buf[320];
+        static char buf[640];   // host task only, one read at a time
         size_t n = formatStatus(s, buf, sizeof(buf));
         c->setValue((const uint8_t*)buf, n);
     }
@@ -192,6 +192,7 @@ bool BleSync::start(uint32_t now, uint32_t window_ms)
     fast_ = false;
     had_connection_ = false;
     time_pending_ = false;
+    cmd_pending_ = false;
     path_[0] = '\0';
     KF_TRACE("ble: advertising, heap %u", (unsigned)ESP.getFreeHeap());
     return true;
@@ -331,6 +332,15 @@ void BleSync::tick(uint32_t now, SdStore& sd)
 }
 
 /* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+bool BleSync::takeCommand(Request& cmd)
+{
+    if (!cmd_pending_) { return false; }
+    cmd_pending_ = false;
+    cmd = cmd_;
+    return true;
+}
+
+/* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
 void BleSync::handleRequest(const uint8_t* p, size_t n, uint32_t now, SdStore& sd)
 {
     Request r;
@@ -341,7 +351,22 @@ void BleSync::handleRequest(const uint8_t* p, size_t n, uint32_t now, SdStore& s
         notifyFiles(out, encodeError(st, out), 500);
         return;
     }
+    if (busy_ && r.op != kOpAck && r.op != kOpAbort) {
+        notifyFiles(out, encodeError(kBusy, out), 500);
+        return;
+    }
     switch (r.op) {
+    case kOpSetOffset:
+    case kOpCalTemp:
+    case kOpClearSd:
+        if (cmd_pending_) {
+            notifyFiles(out, encodeError(kBusy, out), 500);
+            return;
+        }
+        cmd_ = r;
+        cmd_pending_ = true;
+        KF_TRACE("ble: command 0x%02x queued", (unsigned)r.op);
+        break;
     case kOpList:
         if (state_ == State::Sending) { finishRead(kAborted); }
         sendList(sd);

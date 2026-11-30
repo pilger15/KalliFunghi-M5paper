@@ -514,6 +514,98 @@ bool SdStore::listFiles(const std::function<void(const char* rel, uint32_t size)
 }
 
 /* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+bool SdStore::beginClear()
+{
+    clear_ = ClearStats();
+    if (!remountIfNeeded()) {
+        clear_.failed = true;
+        return false;
+    }
+    return true;
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+bool SdStore::clearStep(uint32_t budget_ms)
+{
+    uint32_t t0 = millis();
+    while (!clear_.done && !clear_.failed && millis() - t0 < budget_ms) {
+        if (!clearOne()) { clear_.failed = true; }
+    }
+    if (clear_.done || clear_.failed) {
+        info_count_ = 0;   // run.txt lines of the deleted run
+        checkFree();
+        KF_TRACE("sd clear end: %u files, %u dirs, %llu B, failed %d", (unsigned)clear_.files,
+                 (unsigned)clear_.dirs, (unsigned long long)clear_.bytes, (int)clear_.failed);
+        return true;
+    }
+    return false;
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+// One deletion: the first file of the first clearable run folder, the folder once it is
+// empty, or a flat CSV. Each call opens the directories afresh, so no listing is
+// iterated while its entries are removed. Sets done when nothing is left. false: error.
+bool SdStore::clearOne()
+{
+    File dir = SD.open(kLogDir);
+    if (!dir || !dir.isDirectory()) { return false; }
+    char target[kLogPathMax + 64] = "";
+    bool target_dir = false;
+    uint32_t size = 0;
+    for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
+        const char* name = f.name();
+        const char* slash = strrchr(name, '/');
+        if (slash) { name = slash + 1; }
+        bool is_dir = f.isDirectory();
+        if (isClearableLogEntry(name, is_dir)) {
+            snprintf(target, sizeof(target), "%s/%s", kLogDir, name);
+            target_dir = is_dir;
+            size = is_dir ? 0 : (uint32_t)f.size();
+            f.close();
+            break;
+        }
+        f.close();
+    }
+    dir.close();
+    if (!target[0]) {
+        clear_.done = true;
+        return true;
+    }
+    if (!target_dir) {
+        if (!SD.remove(target)) { return false; }
+        ++clear_.files;
+        clear_.bytes += size;
+        return true;
+    }
+    File d = SD.open(target);
+    if (!d) { return false; }
+    char child[kLogPathMax + 64] = "";   // a stray long name must not be cut to another path
+    bool child_dir = false;
+    File g = d.openNextFile();
+    if (g) {
+        const char* gn = g.name();
+        const char* gs = strrchr(gn, '/');
+        if (gs) { gn = gs + 1; }
+        snprintf(child, sizeof(child), "%s/%s", target, gn);
+        child_dir = g.isDirectory();
+        size = child_dir ? 0 : (uint32_t)g.size();
+        g.close();
+    }
+    d.close();
+    if (!child[0]) {
+        if (!SD.rmdir(target)) { return false; }
+        ++clear_.dirs;
+        return true;
+    }
+    // Run folders hold files only; an empty stray subfolder is removed, a full one stops.
+    if (child_dir) { return SD.rmdir(child); }
+    if (!SD.remove(child)) { return false; }
+    ++clear_.files;
+    clear_.bytes += size;
+    return true;
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
 // Opens, seeks, reads and closes again, so no file stays open across a flush() that may
 // append to the same day file.
 int SdStore::readChunk(const char* rel, uint32_t offset, uint8_t* buf, size_t len, uint32_t& size)

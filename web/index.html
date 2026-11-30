@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Created by Claude Opus 5.5 | Owner: Julian Martus | Review priority: Medium | Reviewed by: None -->
+<!-- Edited by Claude Opus 5.5 | Owner: Julian Martus | Review priority: Medium | Reviewed by: None -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -121,6 +121,9 @@ tr.group td { background: var(--surface-0); font-weight: 600; padding-top: 10px;
 .uplot, .uplot * { font-family: inherit; }
 .u-select { background: rgba(127, 127, 127, .18); }
 progress { width: 100%; height: 6px; }
+.help h3 { font-size: 14px; margin: 12px 0 2px; }
+.help h3:first-child { margin-top: 0; }
+.help p { margin: 0; color: var(--text-secondary); }
 footer { font-size: 13px; color: var(--text-muted); padding: 4px 2px 24px; }
 footer ul { margin: 4px 0; padding-left: 18px; }
 </style>
@@ -130,10 +133,38 @@ footer ul { margin: 4px 0; padding-left: 18px; }
   <header>
     <h1>KalliFunghi Sync</h1>
     <div class="row">
+      <button id="help-toggle" aria-expanded="false" aria-controls="help">Help</button>
       <button id="connect" class="primary">Connect</button>
       <button id="disconnect" disabled>Disconnect</button>
     </div>
   </header>
+
+  <section id="help" hidden>
+    <div class="row" style="justify-content: space-between; margin-bottom: 6px">
+      <h2 style="margin: 0">Help</h2>
+      <button id="help-close" class="small">Close</button>
+    </div>
+    <div class="help">
+      <h3>Connecting</h3>
+      <p>On battery, tap <b>Sync</b> on the device: Bluetooth stays on for 2 min. On USB power it is always on. Then press <b>Connect</b> and choose KalliFunghi. The connection ends after 10 min without activity on this page, or with <b>Disconnect</b>. Use Chrome or Edge; Firefox, Safari and in-app viewers have no Bluetooth.</p>
+      <h3>Device status and clock</h3>
+      <p><b>Sync time</b> sets the device clock from this phone or PC (about once a month; it drifts about 1 min per month). <b>Fast samples</b> switches to a reading every 5 s while connected, for the live charts.</p>
+      <h3>Sampling modes</h3>
+      <p>Set on the device under Settings. <b>Eco</b>: a reading every 30 s (normal on battery). <b>Fast</b>: every 5 s, always on USB power. <b>Ultra-Eco</b>: every 5 min, longest battery life.</p>
+      <h3>Files and charts</h3>
+      <p><b>Download all new</b> fetches every file that is new or has grown; only the new part is sent, and an interrupted download continues where it stopped. Downloads are kept in this browser, so the <b>Charts</b> also work later without the device. Each measurement (grow batch) has its own folder; start a new one on the device with Settings, <b>New measurement</b>.</p>
+      <h3>Temperature offset</h3>
+      <p>The sensor warms itself and reads too high; the offset is subtracted from the reading (0 to 10 °C). It warms more in Fast than in Eco, so each mode has its own offset (Ultra-Eco uses the Eco one). Easiest: put a trusted thermometer right next to the sensor for 30 min, wait until the box says <b>stable, ready</b>, type the thermometer reading and press <b>Calibrate</b>. The device corrects the offset of the mode running now; do it once in Eco (battery) and once in Fast (USB). Each device needs its own calibration.</p>
+      <h3>Why the readings pause</h3>
+      <p>After an offset change or a switch between Eco and Fast, the sensor restarts and first reports without its offset, then blends it in over a few minutes. The device leaves those readings out: temperature, humidity and CO2 show <b>settling</b> on the device for 20 s to 6 min (longer for larger offsets) and the charts get a short gap. After a switch between Eco and Fast the sensor also needs about 10 min to reach its new temperature.</p>
+      <h3>CO2 calibration</h3>
+      <p>Done on the device: once a week it asks for it. Place it outdoors for 30 min, then tap <b>Calibrated</b>. Settings shows the date of the last calibration.</p>
+      <h3>Clear SD card</h3>
+      <p>Deletes all measurements on the card, including the running one; <code>error.log</code>, <code>sync.csv</code> and the settings stay, and the device starts a new measurement. The page warns about files not yet downloaded here and asks you to type <b>delete</b>. Copies in this browser are kept. <b>Clear cache</b> at the bottom is different: it only deletes the copies in this browser.</p>
+      <h3>Battery</h3>
+      <p>Charge with any USB-C charger. When it is nearly empty the device saves its data, shows "Battery low" and switches off; after charging press the side button. Below about 3.6 V Bluetooth stays off.</p>
+    </div>
+  </section>
 
   <section id="missing" hidden style="border-color: var(--critical)">
     <b>This page is incomplete.</b> This file needs the rest of the <code>web</code> folder
@@ -158,6 +189,27 @@ footer ul { margin: 4px 0; padding-left: 18px; }
     <p id="log"></p>
   </section>
 
+  <section id="offsets" hidden>
+    <h2>Temperature offset</h2>
+    <p class="secondary" style="margin-top: 0">The sensor warms itself, more in Fast than in Eco, so each mode has its own offset. It is subtracted from the reading (0 to 10 °C). Ultra uses the Eco offset.</p>
+    <div class="row" style="margin-bottom: 8px">
+      <label class="row">Eco <input type="number" id="off-eco" min="0" max="10" step="0.1" style="width: 6em"> °C</label>
+      <button id="off-eco-save" class="small">Save</button>
+      <span style="width: 12px"></span>
+      <label class="row">Fast <input type="number" id="off-fast" min="0" max="10" step="0.1" style="width: 6em"> °C</label>
+      <button id="off-fast-save" class="small">Save</button>
+    </div>
+    <p class="muted" id="off-hint" style="margin: 0 0 12px"></p>
+    <h3 style="font-size: 14px; margin: 0 0 4px">Calibrate from reference temperature</h3>
+    <p class="secondary" style="margin: 0 0 6px">Place a trusted thermometer next to the sensor for at least 30 min. Type its reading; the device compares it with its own readings of the last 3 min and corrects the offset of the mode running now.</p>
+    <div class="row">
+      <label class="row">Thermometer <input type="number" id="ref-temp" step="0.1" style="width: 6em"> °C</label>
+      <button id="ref-cal" class="small">Calibrate</button>
+    </div>
+    <p class="muted" id="cal-window" style="margin: 6px 0 0"></p>
+    <p id="cal-result" style="margin: 4px 0 0"></p>
+  </section>
+
   <section>
     <div class="row" style="justify-content: space-between; margin-bottom: 10px">
       <h2 style="margin: 0">Files</h2>
@@ -165,6 +217,18 @@ footer ul { margin: 4px 0; padding-left: 18px; }
         <button id="refresh" disabled>Refresh list</button>
         <button id="all" disabled>Download all new</button>
         <button id="folder" hidden>Save to folder…</button>
+        <button id="sd-clear" disabled hidden>Clear SD card…</button>
+      </div>
+    </div>
+    <div id="sd-confirm" hidden style="border: 1px solid var(--critical); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px">
+      <b>Delete all measurements on the SD card?</b>
+      <p style="margin: 4px 0" class="secondary">Deletes every measurement folder on the card (including the running one) and old day files. <code>error.log</code>, <code>sync.csv</code> and the settings stay. The device then starts a new measurement. Copies downloaded into this browser stay.</p>
+      <p id="sd-unsaved" class="bad" style="margin: 4px 0" hidden></p>
+      <div class="row">
+        <button id="sd-unsaved-get" hidden>Download all new first</button>
+        <label class="row">Type <b>delete</b> to confirm: <input id="sd-word" autocomplete="off" style="width: 7em"></label>
+        <button id="sd-go" disabled style="border-color: var(--critical); color: var(--critical)">Delete on the card</button>
+        <button id="sd-cancel">Cancel</button>
       </div>
     </div>
     <progress id="progress" value="0" max="1" hidden></progress>

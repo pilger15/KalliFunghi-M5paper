@@ -90,8 +90,27 @@ public:
     // read (0 at or past the end), -1 for a card error, -2 if the file does not exist.
     int readChunk(const char* rel, uint32_t offset, uint8_t* buf, size_t len, uint32_t& size);
 
+    // "Clear SD": deletes the run folders and old flat CSVs in /log (isClearableLogEntry),
+    // a few files per call, so the loop keeps sampling. The caller flushes first, holds
+    // back flush() and history loads until done, then starts a new run. Pending run.txt
+    // lines of the deleted run are dropped at the end.
+    /* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+    struct ClearStats {
+        uint16_t files = 0;
+        uint16_t dirs = 0;
+        uint64_t bytes = 0;
+        bool done = false;
+        bool failed = false;
+    };
+    bool beginClear();
+    // Deletes for up to budget_ms. True once finished or failed (see clearStats()).
+    bool clearStep(uint32_t budget_ms);
+    const ClearStats& clearStats() const { return clear_; }
+
 private:
     static constexpr size_t kCapacity = kLogBufferRows;
+    bool clearOne();
+    ClearStats clear_;
     bool writeRows(const char* path, size_t first, size_t n);
     bool ensureRunDir();
     bool writeRunInfoFile(const char* extra_line);

@@ -1,4 +1,4 @@
-/* Created by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
 // Bluetooth sync session: NimBLE GATT server for the Web Bluetooth page (protocol in
 // kfcore/BleProto.h, UUIDs in config.h, README "Bluetooth sync").
 //
@@ -53,6 +53,21 @@ public:
     void setStatus(const bleproto::StatusInfo& s, int64_t utc, uint32_t utc_ms);
     void notifyLive(const Sample& s);
 
+    /* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+    // Protocol 2 commands (SET_OFFSET, CAL_TEMP, CLEAR_SD) are carried out by the App,
+    // which owns settings, sensor and card: it takes one, then answers with reply().
+    // A second command while one is pending is refused with "busy".
+    bool takeCommand(bleproto::Request& cmd);
+    // Sends an answer on the Files characteristic (false: no connection).
+    bool reply(const uint8_t* p, size_t n) { return notifyFiles(p, n, 2000); }
+    // While set (Clear SD running), LIST, READ and new commands are refused with "busy".
+    void setBusy(bool b) { busy_ = b; }
+    // Ends a running READ with "aborted" (before the card is changed under it).
+    void abortRead()
+    {
+        if (state_ == State::Sending) { finishRead(bleproto::kAborted); }
+    }
+
     // Seconds until the advertising window ends; 0 while connected or without a limit.
     int windowLeftS(uint32_t now) const;
     const char* fileName() const { return path_; }
@@ -76,6 +91,10 @@ private:
     uint32_t activity_ms_ = 0;
     bool fast_ = false;
     bool had_connection_ = false;
+
+    bool cmd_pending_ = false;
+    bleproto::Request cmd_;
+    bool busy_ = false;
 
     bool time_pending_ = false;
     int64_t time_ms_ = 0;

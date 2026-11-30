@@ -1,6 +1,8 @@
-/* Created by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
 #include "Scd41Sensor.h"
 
+#include <Arduino.h>
+#include "TempCal.h"
 #include "config.h"
 #include "hw/DebugTrace.h"
 
@@ -51,7 +53,7 @@ bool Scd41Sensor::applySettings()
     return ok;
 }
 
-/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
 void Scd41Sensor::start(uint32_t now)
 {
     int16_t err = 0;
@@ -63,14 +65,28 @@ void Scd41Sensor::start(uint32_t now)
     if (err) { error_ = true; }
     started_ms_ = now;
     discard_next_ = true;
+    // Same time constant in Eco and Fast; the excess to wait out is the offset itself.
+    discard_ms_ = (mode_ == SamplingMode::Ultra) ? 0 : settleMsForOffset(temp_offset_);
+    ++restarts_;
 }
 
 /* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
-void Scd41Sensor::setMode(SamplingMode m, uint32_t now)
+uint32_t Scd41Sensor::settleLeftMs(uint32_t now) const
+{
+    if (!present_ || mode_ == SamplingMode::Ultra) { return 0; }
+    uint32_t ran = now - started_ms_;
+    return ran < discard_ms_ ? discard_ms_ - ran : 0;
+}
+
+/* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+// The offset is only accepted in idle, so it goes in between stop and start.
+void Scd41Sensor::setMode(SamplingMode m, float offset, uint32_t now)
 {
     mode_ = m;
+    temp_offset_ = offset;
     if (!present_) { return; }
     scd_.stopPeriodicMeasurement();
+    if (scd_.setTemperatureOffset(offset) != 0) { error_ = true; }
     start(now);
 }
 
@@ -84,7 +100,9 @@ void Scd41Sensor::setTemperatureOffset(float offset, uint32_t now)
     start(now);
 }
 
-/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+// Always reads (clears the sensor's data-ready flag), then drops what falls in the
+// discard time after a start.
 bool Scd41Sensor::consume(Reading& r)
 {
     uint16_t co2 = 0;
@@ -95,8 +113,13 @@ bool Scd41Sensor::consume(Reading& r)
         return false;
     }
     error_ = false;
-    if (discard_next_) {
-        discard_next_ = false;
+    if (mode_ == SamplingMode::Ultra) {
+        if (discard_next_) {
+            discard_next_ = false;
+            return false;
+        }
+    } else if (settleLeftMs(millis()) > 0) {
+        KF_TRACE("scd41 settling, discarded %.2f degC", (double)t);
         return false;
     }
     // 0 ppm is the sensor's "no valid value" output.

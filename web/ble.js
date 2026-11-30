@@ -1,4 +1,4 @@
-/* Created by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Owner: Julian Martus | Review priority: High | Reviewed by: None */
 // Web Bluetooth client for the KalliFunghi GATT service. Byte formats: firmware
 // lib/kfcore/src/BleProto.h and firmware/README.md "Bluetooth sync".
 'use strict';
@@ -11,10 +11,21 @@ const KF = {
   files: '4b460004-6b61-6c6c-6966-756e67686900',
   control: '4b460005-6b61-6c6c-6966-756e67686900',
 };
-const OP = { list: 0x01, read: 0x02, ack: 0x03, abort: 0x04,
-  listLines: 0x81, listEnd: 0x82, data: 0x83, readEnd: 0x84, error: 0x8f };
+const OP = { list: 0x01, read: 0x02, ack: 0x03, abort: 0x04, setOffset: 0x05, calTemp: 0x06, clearSd: 0x07,
+  listLines: 0x81, listEnd: 0x82, data: 0x83, readEnd: 0x84, setOffsetEnd: 0x85, calTempEnd: 0x86,
+  clearEnd: 0x87, clearProgress: 0x88, error: 0x8f };
 const CTL = { keepalive: 0x01, fast: 0x02, end: 0x03 };
-const STATUS_TEXT = ['ok', 'bad request', 'bad path', 'not found', 'busy', 'SD error', 'aborted'];
+const STATUS_TEXT = ['ok', 'bad request', 'bad path', 'not found', 'busy', 'SD error', 'aborted', 'refused',
+  'out of range'];
+const MODE_CODE = { eco: 1, fast: 2 };
+const MODE_NAME = ['ultra', 'eco', 'fast'];
+// Why the device refused a calibration (firmware TempCalResult).
+const CAL_REASON = ['ok', 'not in Ultra mode: switch to Eco or Fast',
+  'not enough readings since the last sensor restart or mode change: wait 3 min',
+  'readings not stable (spread over 0.3 °C): wait until the temperature is steady',
+  'the result would be outside 0 to 10 °C (the sensor can only lower the reading)',
+  'the mode has not run long enough yet'];
+const CLEAR_TIMEOUT_MS = 10 * 60 * 1000;   // progress packets restart the timer
 const ACK_EVERY = 4096;          // device window is 8 KB
 const REQUEST_TIMEOUT_MS = 20000;
 
@@ -132,7 +143,7 @@ class KfDevice extends EventTarget {
     return run;
   }
 
-  startRequest(bytes, handler) {
+  startRequest(bytes, handler, timeoutMs = REQUEST_TIMEOUT_MS) {
     return new Promise((resolve, reject) => {
       let timer = null;
       const req = {
@@ -141,7 +152,7 @@ class KfDevice extends EventTarget {
         fail: (e) => { clearTimeout(timer); this.pending = null; reject(e); },
         poke: () => {
           clearTimeout(timer);
-          timer = setTimeout(() => req.fail(new Error('timeout')), REQUEST_TIMEOUT_MS);
+          timer = setTimeout(() => req.fail(new Error('timeout')), timeoutMs);
         },
       };
       this.pending = req;
@@ -235,6 +246,69 @@ class KfDevice extends EventTarget {
         e.partial = concat(chunks);
         throw e;
       });
+    });
+  }
+
+  /* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+  // Protocol 2. Sets the offset of 'eco' or 'fast' (degC). Resolves {old, new}.
+  setOffset(mode, c) {
+    return this.serial(() => {
+      const p = new Uint8Array(4);
+      p[0] = OP.setOffset;
+      p[1] = MODE_CODE[mode];
+      new DataView(p.buffer).setUint16(2, Math.round(c * 100), true);
+      return this.startRequest(p, (op, v) => {
+        if (op !== OP.setOffsetEnd) return;
+        const st = v.getUint8(1);
+        if (st !== 0) throw new Error('device: ' + (STATUS_TEXT[st] || 'error'));
+        this.pending.done({ mode: MODE_NAME[v.getUint8(2)], old: v.getInt16(3, true) / 100, new: v.getInt16(5, true) / 100 });
+      });
+    });
+  }
+
+  /* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+  // Protocol 2. Sends the reference temperature; the device computes the offset of the
+  // mode running now. Resolves {ok, reason, mode, old, new, mean, spread, n}; ok false
+  // with a reason text when the device refused.
+  calibrateTemp(ref) {
+    return this.serial(() => {
+      const p = new Uint8Array(3);
+      p[0] = OP.calTemp;
+      new DataView(p.buffer).setInt16(1, Math.round(ref * 100), true);
+      return this.startRequest(p, (op, v) => {
+        if (op !== OP.calTempEnd) return;
+        const st = v.getUint8(1);
+        if (st !== 0 && st !== 7) throw new Error('device: ' + (STATUS_TEXT[st] || 'error'));
+        const r = v.getUint8(2);
+        this.pending.done({
+          ok: st === 0, reason: CAL_REASON[r] || 'refused', mode: MODE_NAME[v.getUint8(3)],
+          old: v.getInt16(4, true) / 100, new: v.getInt16(6, true) / 100,
+          mean: v.getInt16(8, true) / 100, spread: v.getUint16(10, true) / 100, n: v.getUint8(12),
+        });
+      });
+    });
+  }
+
+  /* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+  // Protocol 2. Deletes the measurements on the card. onProgress(deleted). Resolves
+  // {files, dirs, freedKb}.
+  clearSd(onProgress) {
+    return this.serial(() => {
+      const p = new Uint8Array([OP.clearSd, ...new TextEncoder().encode('CLEAR')]);
+      return this.startRequest(p, (op, v) => {
+        if (op === OP.clearProgress) {
+          if (onProgress) onProgress(v.getUint16(1, true));
+        } else if (op === OP.clearEnd) {
+          const st = v.getUint8(1);
+          const res = { files: v.getUint16(2, true), dirs: v.getUint16(4, true), freedKb: v.getUint32(6, true) };
+          if (st !== 0) {
+            const e = new Error('device: ' + (STATUS_TEXT[st] || 'error'));
+            e.result = res;
+            throw e;
+          }
+          this.pending.done(res);
+        }
+      }, CLEAR_TIMEOUT_MS);
     });
   }
 

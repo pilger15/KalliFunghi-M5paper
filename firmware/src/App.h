@@ -17,6 +17,7 @@
 #include "PowerStateMachine.h"
 #include "SampleRing.h"
 #include "TapClassifier.h"
+#include "TempCal.h"
 #include "Types.h"
 #include "ble/BleSync.h"
 #include "power/UsbDetect.h"
@@ -72,6 +73,21 @@ private:
     uint32_t sampleIntervalMs() const;
     void napOrDelay(uint32_t ms);
 
+    /* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+    // Temperature offset of one mode (Eco also serves Ultra): NVS, the sensor if that
+    // offset is in use now, error.log and run.txt. source: "device", "app", "reference".
+    void changeOffset(SamplingMode which, float value, const char* source, uint32_t now);
+    // Protocol 2 command from the page (BleSync::takeCommand).
+    void bleCommand(const bleproto::Request& c, uint32_t now);
+    void clearTick(uint32_t now);
+    // Empties the calibration window after a sensor restart.
+    void syncTempWindow();
+    // Toggles the USB heartbeat dot after a recorded sample.
+    void heartbeat();
+    /* Created by Claude Opus 5.5 | Review priority: Low | Reviewed by: None */
+    // Minutes of SCD41 discard time left, rounded up; 0 = not settling.
+    int settleMinutes(uint32_t now) const { return (int)((scd_.settleLeftMs(now) + 59999) / 60000); }
+
     Clock clock_;
     Settings settings_;
     SdStore sd_;
@@ -126,6 +142,15 @@ private:
     bool no_data_reported_ = false;   // "no sensor data" is in the error log already
     bool have_latest_ = false;
     Sample latest_;
+    int settling_shown_ = 0;            // minutes shown as "settling N min" (0 = none)
+    bool heartbeat_ = false;            // USB heartbeat dot filled
+    TempWindow temp_win_;               // last readings, for calibration from a reference
+    uint32_t temp_win_restarts_ = 0;    // scd_.restarts() the window belongs to
+
+    // Clear SD over Bluetooth (step by step in the loop)
+    bool clearing_ = false;
+    uint16_t clear_sent_ = 0;           // deletions last reported to the page
+    uint32_t clear_progress_ms_ = 0;
 
     // Time and sync
     int64_t rtc_utc_ = 0;

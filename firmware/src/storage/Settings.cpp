@@ -15,7 +15,10 @@ void Settings::load()
     uint8_t m = p.getUChar("mode", (uint8_t)SamplingMode::Eco);
     mode = (m <= (uint8_t)SamplingMode::Fast) ? (SamplingMode)m : SamplingMode::Eco;
     auto_sync = p.getBool("autosync", true);
-    temp_offset = p.getFloat("toffset", 0.0f);
+    // One offset before 2026-11-30 ("toffset"): it becomes the start value of both modes.
+    float legacy = p.getFloat("toffset", 0.0f);
+    temp_offset_eco = p.isKey("toffEco") ? p.getFloat("toffEco", legacy) : legacy;
+    temp_offset_fast = p.isKey("toffFast") ? p.getFloat("toffFast", legacy) : legacy;
     last_sync_utc = p.getLong64("lastsync", 0);
     cal.last_cal_utc = p.getLong64("calLast", 0);
     cal.snooze_until_utc = p.getLong64("calSnooze", 0);
@@ -48,7 +51,9 @@ void Settings::save() const
     p.putUChar("range", (uint8_t)range);
     p.putUChar("mode", (uint8_t)mode);
     p.putBool("autosync", auto_sync);
-    p.putFloat("toffset", temp_offset);
+    p.putFloat("toffEco", temp_offset_eco);
+    p.putFloat("toffFast", temp_offset_fast);
+    p.putFloat("toffset", temp_offset_eco);   // for older firmware after a downgrade
     p.putLong64("lastsync", last_sync_utc);
     p.putLong64("calLast", cal.last_cal_utc);
     p.putLong64("calSnooze", cal.snooze_until_utc);

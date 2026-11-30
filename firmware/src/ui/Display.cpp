@@ -82,6 +82,25 @@ void Display::endFrame()
     }
 }
 
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+bool Display::beginPatch()
+{
+    if (state_ == State::Sleep || force_full_) { return false; }
+    wake();
+    M5.Display.setEpdMode(epd_mode_t::epd_fast);
+    M5.Display.startWrite();
+    return true;
+}
+
+/* Created by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
+// M5GFX pushes only the area changed since the last display().
+void Display::endPatch()
+{
+    M5.Display.endWrite();
+    M5.Display.display();
+    M5.Display.waitDisplay();
+}
+
 /* Edited by Claude Opus 5.5 | Review priority: High | Reviewed by: None */
 // GPIO23 (EPD power) stays high: switching it back on browns out the ESP32 (bench:
 // 9 of 10 power-ons, logged as interrupt watchdog). Sleep is TCON_SLEEP only.
