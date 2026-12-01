@@ -106,6 +106,9 @@ function renderStatus() {
 
 // ---- Temperature offset (protocol 2) ----
 
+// First firmware with protocol 2 (offsets per mode, calibration, Clear SD).
+const MIN_FW_OFFSETS = '2026.12.01';
+
 // After a restart the sensor reports without its offset and blends it in with a ~1 min
 // time constant; the device discards readings until that is done (firmware
 // settleMsForOffset: 75 s * ln(offset / 0.1 degC), at least 20 s).
@@ -123,12 +126,18 @@ function renderOffsets() {
   // The box is always there; without a protocol 2 device it is greyed out with a note.
   $('offsets').classList.toggle('off', !v2);
   for (const id of ['off-eco', 'off-fast', 'off-eco-save', 'off-fast-save', 'ref-temp', 'ref-cal']) $(id).disabled = !v2;
+  // Why the box is greyed out, at its top.
+  const reason = $('off-reason');
+  reason.hidden = v2;
   if (!v2) {
+    reason.textContent = !dev.connected
+      ? 'Not connected: connect to the device to see and change the offsets.'
+      : !s
+        ? 'Reading the device status ...'
+        : `Firmware too old: the device runs ${s.fw || 'an unknown version'}; offsets per mode need firmware ${MIN_FW_OFFSETS} or later.`;
     $('off-eco').value = '';
     $('off-fast').value = '';
-    $('off-hint').textContent = dev.connected
-      ? 'This device\'s firmware is too old for offsets per mode: update it (firmware 2026.11.30 or later).'
-      : 'Connect to the device to see and change the offsets.';
+    $('off-hint').textContent = '';
     $('cal-window').textContent = '';
     return;
   }
