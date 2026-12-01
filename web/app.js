@@ -114,15 +114,24 @@ function settleText(offset) {
   return s < 90 ? `about ${Math.round(s / 10) * 10} s` : `about ${Math.round(s / 30) / 2} min`;
 }
 
-/* Created by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
+/* Edited by Claude Opus 5.5 | Review priority: Medium | Reviewed by: None */
 // Fields keep what the user is typing; they follow the device otherwise.
 function renderOffsets() {
-  const sec = $('offsets');
   const s = status;
   const v2 = !!(s && s.proto >= 2 && dev.connected);
-  sec.hidden = !v2;
   $('sd-clear').hidden = !v2;
-  if (!v2) return;
+  // The box is always there; without a protocol 2 device it is greyed out with a note.
+  $('offsets').classList.toggle('off', !v2);
+  for (const id of ['off-eco', 'off-fast', 'off-eco-save', 'off-fast-save', 'ref-temp', 'ref-cal']) $(id).disabled = !v2;
+  if (!v2) {
+    $('off-eco').value = '';
+    $('off-fast').value = '';
+    $('off-hint').textContent = dev.connected
+      ? 'This device\'s firmware is too old for offsets per mode: update it (firmware 2026.11.30 or later).'
+      : 'Connect to the device to see and change the offsets.';
+    $('cal-window').textContent = '';
+    return;
+  }
   for (const [id, val] of [['off-eco', s.toff_eco], ['off-fast', s.toff_fast]]) {
     const f = $(id);
     if (document.activeElement !== f && !f.dataset.dirty) f.value = val.toFixed(1);
